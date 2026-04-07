@@ -1,0 +1,8 @@
+{
+  "appId": "com.shippinggame.app",
+  "appName": "Shipping Game",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}
