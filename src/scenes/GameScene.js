@@ -9,6 +9,11 @@ const BOX_W = 114;
 const BOX_H = 68;
 const BOX_DEPTH = 14;
 
+// Isometric box dimensions (screen-space)
+const ISO_E = 54;    // half-width of box top diamond
+const ISO_H = 27;    // half-height of box top diamond (2:1 ratio)
+const ISO_D = 54;    // height of box front faces (perceived depth)
+
 const C = {
   bgTop:        0x0f0f1a,
   bgBot:        0x1c1c30,
@@ -80,16 +85,24 @@ export class GameScene extends Phaser.Scene {
   update(time, delta) {
     if (this._paused) return;
 
-    // ── Animate belt stripes ──────────────────────────────────────────
-    this.beltOffset = (this.beltOffset + delta * 0.09) % 40;
-    const sy = this._beltY - this._beltH / 2 + 6;
-    const sh = this._beltH - 12;
+    // ── Animate iso belt stripes on top surface ───────────────────────
+    this.beltOffset = (this.beltOffset + delta * 0.09) % 38;
+    const topY = this._beltTopY + 5;
+    const botY = this._beltFrontTopY;
+    const surfH = botY - topY;
+    const sk = Math.round(surfH * 0.78);   // stripe lean (rightward = belt direction)
+
     this._beltSurface.clear();
     this._beltSurface.fillStyle(C.beltBody);
-    this._beltSurface.fillRect(0, sy, W, sh);
-    this._beltSurface.fillStyle(C.beltStripe, 0.7);
-    for (let x = -20 + this.beltOffset; x < W + 20; x += 40) {
-      this._beltSurface.fillRect(x, sy, 20, sh);
+    this._beltSurface.fillRect(0, topY, W, surfH);
+    this._beltSurface.fillStyle(C.beltStripe, 0.68);
+    for (let x = -sk + this.beltOffset * 1.4; x < W + sk; x += 38) {
+      this._beltSurface.fillPoints([
+        { x: x,          y: topY },
+        { x: x + 16,     y: topY },
+        { x: x + 16 + sk, y: botY },
+        { x: x + sk,     y: botY },
+      ], true);
     }
 
     // ── Move box ──────────────────────────────────────────────────────
@@ -136,10 +149,19 @@ export class GameScene extends Phaser.Scene {
     g.fillStyle(C.floorDark);
     g.fillRect(0, H * 0.58, W, H * 0.42);
 
-    // Perspective floor lines
-    g.lineStyle(1, C.floorLight, 0.5);
-    for (let i = 0; i <= 10; i++) g.lineBetween(W / 2, H * 0.58, (W / 10) * i, H);
-    for (let row = 1; row <= 5; row++) g.lineBetween(0, H * 0.58 + (H * 0.42 / 5) * row, W, H * 0.58 + (H * 0.42 / 5) * row);
+    // Isometric floor grid — parallel diagonal lines (no vanishing point)
+    const floorTop = H * 0.58;
+    const tileW = 64;
+    const tileH = 32;
+    g.lineStyle(1, C.floorLight, 0.45);
+    // Lines going ↘ (iso X-axis)
+    for (let startX = -W; startX < W * 2; startX += tileW) {
+      g.lineBetween(startX, floorTop, startX + W, floorTop + W * (tileH / tileW));
+    }
+    // Lines going ↙ (iso Z-axis)
+    for (let startX = -W; startX < W * 2; startX += tileW) {
+      g.lineBetween(startX, floorTop, startX - W, floorTop + W * (tileH / tileW));
+    }
 
     // Back wall
     g.fillStyle(C.wall, 0.95);
@@ -207,127 +229,194 @@ export class GameScene extends Phaser.Scene {
   }
 
   _buildBelt() {
-    const beltY = this._beltY;
-    const beltH = this._beltH;
-    const g     = this.add.graphics();
+    const bY = this._beltY;
+    const bH = this._beltH;
+    const g  = this.add.graphics();
 
-    // Shadow below belt
-    g.fillStyle(0x000000, 0.35);
-    g.fillRect(0, beltY + beltH / 2, W, 12);
+    // Divide belt height into iso top surface + front face
+    const frontH = Math.round(bH * 0.38);
+    this._beltTopY      = bY - bH / 2;
+    this._beltFrontTopY = bY + bH / 2 - frontH;
+    this._beltBottomY   = bY + bH / 2;
 
-    // Belt body
-    g.fillStyle(C.beltBody);
-    g.fillRect(0, beltY - beltH / 2, W, beltH);
-
-    // Scrolling stripes (redrawn each frame in update)
-    this._beltSurface = this.add.graphics();
-
-    // Edge rails (drawn on top of surface)
-    g.fillStyle(C.beltEdge);
-    g.fillRect(0, beltY - beltH / 2,     W, 6);
-    g.fillRect(0, beltY + beltH / 2 - 6, W, 6);
-
-    // Rollers
-    [14, W - 14].forEach(rx => {
-      g.fillStyle(C.roller);
-      g.fillEllipse(rx, beltY, 26, beltH - 6);
-      g.fillStyle(0x666677);
-      g.fillEllipse(rx, beltY, 13, (beltH - 6) * 0.5);
-      g.fillStyle(0x999aaa);
-      g.fillEllipse(rx, beltY, 5, 5);
+    // ── Floor supports ──────────────────────────────────────────────
+    [40, W - 40].forEach(sx => {
+      g.fillStyle(0x1a1a28);
+      g.fillRect(sx - 6, this._beltBottomY, 12, 40);
+      g.fillRect(sx - 16, this._beltBottomY + 33, 32, 8);
+      // iso side panel on support legs
+      g.fillStyle(0x111120, 0.7);
+      g.fillRect(sx + 6, this._beltBottomY, 6, 36);
     });
 
-    // Floor supports
-    [40, W - 40].forEach(sx => {
-      g.fillStyle(0x2a2a38);
-      g.fillRect(sx - 5, beltY + beltH / 2, 10, 36);
-      g.fillRect(sx - 12, beltY + beltH / 2 + 30, 24, 7);
+    // Shadow under belt
+    g.fillStyle(0x000000, 0.3);
+    g.fillRect(0, this._beltBottomY, W, 10);
+
+    // ── Belt front face (viewer-facing, darkest) ─────────────────────
+    g.fillStyle(C.beltEdge);
+    g.fillRect(0, this._beltFrontTopY, W, frontH);
+    // Subtle horizontal plank lines on front face
+    g.lineStyle(1, C.beltBody, 0.35);
+    for (let y = this._beltFrontTopY + 8; y < this._beltBottomY; y += 9) {
+      g.lineBetween(0, y, W, y);
+    }
+
+    // ── Belt top surface (iso, viewed from above) ─────────────────────
+    g.fillStyle(C.beltBody);
+    g.fillRect(0, this._beltTopY, W, this._beltFrontTopY - this._beltTopY);
+
+    // ── Scrolling stripes on top surface (redrawn each frame) ─────────
+    this._beltSurface = this.add.graphics();
+
+    // ── Edge rails ────────────────────────────────────────────────────
+    // Back top rail (bright highlight — "back" edge in iso)
+    g.fillStyle(0x7a6050);
+    g.fillRect(0, this._beltTopY, W, 5);
+    // Front edge dividing top and front face
+    g.fillStyle(0x3a2515);
+    g.fillRect(0, this._beltFrontTopY, W, 4);
+    // Bottom rail
+    g.fillStyle(0x2a1808);
+    g.fillRect(0, this._beltBottomY - 5, W, 5);
+
+    // ── End rollers (visible as ellipses at left/right ends) ──────────
+    const rollerMidY  = (this._beltTopY + this._beltFrontTopY) / 2;
+    const rollerH     = this._beltFrontTopY - this._beltTopY;
+    [14, W - 14].forEach(rx => {
+      g.fillStyle(C.roller);
+      g.fillEllipse(rx, rollerMidY, 30, rollerH + 4);
+      g.fillStyle(0x778899);
+      g.fillEllipse(rx, rollerMidY, 16, (rollerH + 4) * 0.55);
+      g.fillStyle(0xaabbcc);
+      g.fillCircle(rx, rollerMidY, 4);
     });
   }
 
   _buildBox() {
-    // Box sits ON the belt surface
-    const beltSurface    = this._beltY - this._beltH / 2 + 6;
-    this._boxCenterY     = beltSurface - BOX_H / 2 + 40;
+    // Container origin = bottom-center of the iso cube (sits on belt surface)
+    const beltSurface = this._beltTopY + 42;   // lowered onto the belt surface
+    this._boxCenterY  = beltSurface - Math.round(ISO_D * 0.55 + ISO_H * 0.4);
 
-    this.boxContainer = this.add.container(-BOX_W, this._boxCenterY);
+    this.boxContainer = this.add.container(-BOX_W, beltSurface);
 
     const g = this.add.graphics();
 
-    // Drop shadow on belt
+    // ── Drop shadow ──────────────────────────────────────────────────
     g.fillStyle(0x000000, 0.28);
-    g.fillEllipse(BOX_DEPTH / 2, BOX_H / 2 + 5, BOX_W + BOX_DEPTH, 12);
+    g.fillEllipse(0, 5, ISO_E * 2 + 16, 13);
 
-    // Side face (right)
+    // ── Right face (darkest — receding from viewer) ──────────────────
     g.fillStyle(C.boxSide);
     g.fillPoints([
-      { x:  BOX_W / 2,             y: -BOX_H / 2 },
-      { x:  BOX_W / 2 + BOX_DEPTH, y: -BOX_H / 2 - BOX_DEPTH * 0.6 },
-      { x:  BOX_W / 2 + BOX_DEPTH, y:  BOX_H / 2 - BOX_DEPTH * 0.6 },
-      { x:  BOX_W / 2,             y:  BOX_H / 2 },
+      { x: 0,      y: -ISO_D },
+      { x:  ISO_E, y: -(ISO_D + ISO_H) },
+      { x:  ISO_E, y: -ISO_H },
+      { x: 0,      y: 0 },
     ], true);
 
-    // Top face
-    g.fillStyle(C.boxTop);
-    g.fillPoints([
-      { x: -BOX_W / 2,             y: -BOX_H / 2 },
-      { x:  BOX_W / 2,             y: -BOX_H / 2 },
-      { x:  BOX_W / 2 + BOX_DEPTH, y: -BOX_H / 2 - BOX_DEPTH * 0.6 },
-      { x: -BOX_W / 2 + BOX_DEPTH, y: -BOX_H / 2 - BOX_DEPTH * 0.6 },
-    ], true);
-
-    // Front face
+    // ── Left face (medium — facing viewer) ───────────────────────────
     g.fillStyle(C.boxFront);
-    g.fillRect(-BOX_W / 2, -BOX_H / 2, BOX_W, BOX_H);
+    g.fillPoints([
+      { x: -ISO_E, y: -(ISO_D + ISO_H) },
+      { x: 0,      y: -ISO_D },
+      { x: 0,      y: 0 },
+      { x: -ISO_E, y: -ISO_H },
+    ], true);
 
-    // Center crease
-    g.lineStyle(1, C.boxStroke, 0.2);
-    g.lineBetween(0, -BOX_H / 2, 0, BOX_H / 2);
-
-    // Tape strip
-    g.fillStyle(0xffe0a0, 0.5);
-    g.fillRect(-BOX_W / 2, -4, BOX_W, 8);
-
-    // Front outline
-    g.lineStyle(2, C.boxStroke, 0.8);
-    g.strokeRect(-BOX_W / 2, -BOX_H / 2, BOX_W, BOX_H);
-
-    // Open flaps
+    // ── Top face (lightest — viewed from above) ──────────────────────
     g.fillStyle(C.boxTop);
     g.fillPoints([
-      { x: -BOX_W / 2,     y: -BOX_H / 2 },
-      { x: 0,              y: -BOX_H / 2 },
-      { x: -4,             y: -BOX_H / 2 - 26 },
-      { x: -BOX_W / 2 + 6, y: -BOX_H / 2 - 34 },
+      { x: 0,      y: -(ISO_D + 2 * ISO_H) },
+      { x: -ISO_E, y: -(ISO_D + ISO_H) },
+      { x: 0,      y: -ISO_D },
+      { x:  ISO_E, y: -(ISO_D + ISO_H) },
     ], true);
+
+    // ── Outlines ─────────────────────────────────────────────────────
+    g.lineStyle(2, C.boxStroke, 0.75);
+    // Top diamond
+    g.beginPath();
+    g.moveTo(0,      -(ISO_D + 2 * ISO_H));
+    g.lineTo(-ISO_E, -(ISO_D + ISO_H));
+    g.lineTo(0,      -ISO_D);
+    g.lineTo( ISO_E, -(ISO_D + ISO_H));
+    g.closePath();
+    g.strokePath();
+    // Vertical pillar edges
+    g.lineBetween(-ISO_E, -(ISO_D + ISO_H), -ISO_E, -ISO_H);
+    g.lineBetween( ISO_E, -(ISO_D + ISO_H),  ISO_E, -ISO_H);
+    // Bottom edges
+    g.lineBetween(-ISO_E, -ISO_H, 0, 0);
+    g.lineBetween( ISO_E, -ISO_H, 0, 0);
+    // Center crease (subtle)
+    g.lineStyle(1, C.boxStroke, 0.25);
+    g.lineBetween(0, -ISO_D, 0, 0);
+
+    // ── Open flaps (folded outward from top) ─────────────────────────
+    g.fillStyle(C.boxTop, 0.78);
+    // Left flap
     g.fillPoints([
-      { x:  0,             y: -BOX_H / 2 },
-      { x:  BOX_W / 2,    y: -BOX_H / 2 },
-      { x:  BOX_W / 2 - 6, y: -BOX_H / 2 - 34 },
-      { x:  4,             y: -BOX_H / 2 - 26 },
+      { x: -ISO_E,     y: -(ISO_D + ISO_H) },
+      { x: 0,          y: -(ISO_D + 2 * ISO_H) },
+      { x: -4,         y: -(ISO_D + 2 * ISO_H + 26) },
+      { x: -ISO_E + 6, y: -(ISO_D + ISO_H + 24) },
     ], true);
-    g.lineStyle(1, C.boxStroke, 0.35);
-    g.lineBetween(0, -BOX_H / 2, -4, -BOX_H / 2 - 26);
-    g.lineBetween(0, -BOX_H / 2,  4, -BOX_H / 2 - 26);
+    // Right flap
+    g.fillPoints([
+      { x: 0,          y: -(ISO_D + 2 * ISO_H) },
+      { x:  ISO_E,     y: -(ISO_D + ISO_H) },
+      { x:  ISO_E - 6, y: -(ISO_D + ISO_H + 24) },
+      { x:  4,         y: -(ISO_D + 2 * ISO_H + 26) },
+    ], true);
+    g.lineStyle(1, C.boxStroke, 0.3);
+    g.lineBetween(0, -(ISO_D + 2 * ISO_H), -4, -(ISO_D + 2 * ISO_H + 26));
+    g.lineBetween(0, -(ISO_D + 2 * ISO_H),  4, -(ISO_D + 2 * ISO_H + 26));
+
+    // ── Tape strip on left face ──────────────────────────────────────
+    const tY = -Math.round(ISO_D / 2);
+    g.fillStyle(0xffe0a0, 0.55);
+    g.fillPoints([
+      { x: -ISO_E, y: tY - 4 - ISO_H * 0.5 },
+      { x: 0,      y: tY - 4 },
+      { x: 0,      y: tY + 4 },
+      { x: -ISO_E, y: tY + 4 - ISO_H * 0.5 },
+    ], true);
 
     this.boxContainer.add(g);
 
-    // Label white bg
-    const labelBg = this.add.rectangle(0, BOX_H / 4, 84, 36, C.labelBg)
-      .setStrokeStyle(1, 0xaaa090);
+    // ── Shipping label (on left face, slightly skewed) ───────────────
+    const lx = -Math.round(ISO_E * 0.48);
+    const ly = -Math.round(ISO_D * 0.58 + ISO_H * 0.35);
+    const labelBg = this.add.graphics();
+    labelBg.fillStyle(C.labelBg);
+    // Parallelogram following the left face slant
+    const lw = 66, lh = 32, slant = Math.round(lh * 0.25);
+    labelBg.fillPoints([
+      { x: lx - lw / 2,          y: ly - lh / 2 - slant / 2 },
+      { x: lx + lw / 2,          y: ly - lh / 2 + slant / 2 },
+      { x: lx + lw / 2,          y: ly + lh / 2 + slant / 2 },
+      { x: lx - lw / 2,          y: ly + lh / 2 - slant / 2 },
+    ], true);
+    labelBg.lineStyle(1, 0xaaa090);
+    labelBg.strokePoints([
+      { x: lx - lw / 2,          y: ly - lh / 2 - slant / 2 },
+      { x: lx + lw / 2,          y: ly - lh / 2 + slant / 2 },
+      { x: lx + lw / 2,          y: ly + lh / 2 + slant / 2 },
+      { x: lx - lw / 2,          y: ly + lh / 2 - slant / 2 },
+    ], true);
     this.boxContainer.add(labelBg);
 
-    // Label text
-    this.boxLabel = this.add.text(0, BOX_H / 4, '', {
+    this.boxLabel = this.add.text(lx, ly, '', {
       fontSize: '9px', color: '#222222', fontFamily: 'monospace',
-      align: 'center', wordWrap: { width: 76 },
+      align: 'center', wordWrap: { width: 58 },
     }).setOrigin(0.5);
     this.boxContainer.add(this.boxLabel);
 
-    // Packed items text inside box
-    this.packedText = this.add.text(0, -BOX_H / 4 + 4, '', {
-      fontSize: '8px', color: '#ffe0b0', fontFamily: 'monospace',
-      align: 'center', wordWrap: { width: 104 },
+    // ── Packed items text (inside box, shown on top diamond) ─────────
+    this.packedText = this.add.text(0, -(ISO_D + ISO_H), '', {
+      fontSize: '7px', color: '#ffe0b0', fontFamily: 'monospace',
+      align: 'center', wordWrap: { width: ISO_E * 1.5 },
     }).setOrigin(0.5);
     this.boxContainer.add(this.packedText);
   }
@@ -842,7 +931,7 @@ export class GameScene extends Phaser.Scene {
     const startX = this.workerContainer.x + 25 * scale;
     const startY = this.workerContainer.y;           // belt top (hand emerges here)
     const endX   = this.boxContainer.x;
-    const endY   = this.boxContainer.y - BOX_H / 4; // inside box, upper area
+    const endY   = this.boxContainer.y - ISO_D - ISO_H; // top face center of iso box
     const peakY  = Math.min(startY, endY) - 44;     // arc apex above both
 
     const itemBox = this.add.rectangle(startX, startY, 16, 12, color)
