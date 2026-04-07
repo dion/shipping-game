@@ -1,19 +1,16 @@
-import Phaser from 'phaser';
-import { BootScene } from './scenes/BootScene.js';
+import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
+import { Engine } from '@babylonjs/core';
 import { GameScene } from './scenes/GameScene.js';
-import { UIScene } from './scenes/UIScene.js';
 
-const config = {
-  type: Phaser.AUTO,
-  width: 480,
-  height: 854,
-  backgroundColor: '#1a1a2e',
-  parent: document.body,
-  scene: [BootScene, GameScene, UIScene],
-  scale: {
-    mode: Phaser.Scale.FIT,
-    autoCenter: Phaser.Scale.CENTER_BOTH,
-  },
-};
+const canvas = document.createElement('canvas');
+Object.assign(canvas.style, {
+  position: 'fixed', top: '0', left: '0',
+  width: '100%', height: '100%', touchAction: 'none', outline: 'none',
+});
+document.body.appendChild(canvas);
 
-export default new Phaser.Game(config);
+const engine = new Engine(canvas, true, { adaptToDeviceRatio: true });
+const game = new GameScene(engine);
+
+engine.runRenderLoop(() => game.scene.render());
+window.addEventListener('resize', () => engine.resize());

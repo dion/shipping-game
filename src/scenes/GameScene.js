@@ -1,56 +1,100 @@
+import {
+  Scene, Vector3, Color3, Color4,
+  ArcRotateCamera,
+  HemisphericLight, DirectionalLight, PointLight,
+  MeshBuilder, Mesh,
+  StandardMaterial, DynamicTexture,
+  TransformNode, ShadowGenerator,
+} from '@babylonjs/core';
+import {
+  AdvancedDynamicTexture, Rectangle, TextBlock, Control,
+} from '@babylonjs/gui';
 import { ORDERS } from '../data/orders.js';
 
-const W = 480;
-const H = 854;
-const PHASE = { ITEMS: 'items', LABEL: 'label', COMPLETE: 'complete' };
-const LABEL_FIELDS = ['city', 'state'];
-const INITIAL_LIVES = 3;
-const BOX_W = 114;
-const BOX_H = 68;
-const BOX_DEPTH = 14;
+// ─── World constants ─────────────────────────────────────────────────────────
+const BELT_LEN    = 26;
+const BELT_DEPTH  = 2.4;
+const BELT_H      = 0.38;
+const BELT_CZ     = BELT_DEPTH / 2;      // belt center Z
+const BOX_SIZE    = 1.4;
+const BOX_START_X = -5.5;
+const BOX_END_X   = 8.0;
+const BOX_TRAVEL  = BOX_END_X - BOX_START_X;
+const BOX_Y       = BELT_H + BOX_SIZE / 2;  // box rests on belt surface
 
-const C = {
-  bgTop:        0x0f0f1a,
-  bgBot:        0x1c1c30,
-  wall:         0x1e1e32,
-  shelf:        0x2a2010,
-  shelfEdge:    0x4a3820,
-  floorDark:    0x111120,
-  floorLight:   0x17172a,
-  beltBody:     0x3a2e22,
-  beltStripe:   0x251e14,
-  beltEdge:     0x5a4030,
-  roller:       0x555566,
-  boxFront:     0xc8943a,
-  boxSide:      0x8b6420,
-  boxTop:       0xe0aa50,
-  boxStroke:    0x5a3c08,
-  labelBg:      0xf5f0e0,
-  workerSkin:   0xf0c090,
-  workerVest:   0xe8a020,
-  workerPants:  0x334466,
-  workerBoots:  0x222222,
-  workerHelmet: 0xff6600,
-  panelBg:      0x080814,
-  panelBorder:  0x3a3a60,
-  accent:       0x6c63ff,
-  accentGreen:  0x2e7d32,
-  yellow:       0xffdd57,
-  lifeActive:   0xff3355,
-  lifeLost:     0x2a2a3a,
-};
+const INITIAL_LIVES  = 3;
+const LABEL_FIELDS   = ['city', 'state'];
+const PHASE = { ITEMS: 'items', LABEL: 'label', COMPLETE: 'complete' };
 
 function getTimeLimit(order) {
-  // 3 seconds per word (items + label fields) + 4s buffer
   return (order.items.length + LABEL_FIELDS.length) * 3 + 4;
 }
 
-export class GameScene extends Phaser.Scene {
-  constructor() {
-    super({ key: 'GameScene' });
+function lerp(a, b, t) { return a + (b - a) * t; }
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+// Create a StandardMaterial quickly
+function mkMat(name, color, scene, opts = {}) {
+  const m = new StandardMaterial(name, scene);
+  if (color) m.diffuseColor = color;
+  if (opts.emissive) m.emissiveColor = opts.emissive;
+  if (opts.specular === false) m.specularColor = Color3.Black();
+  if (opts.alpha != null) m.alpha = opts.alpha;
+  if (opts.backFaceCulling != null) m.backFaceCulling = opts.backFaceCulling;
+  return m;
+}
+
+// ─── Colour palette ───────────────────────────────────────────────────────────
+const C = {
+  beltBody:    new Color3(0.23, 0.18, 0.13),
+  beltEdge:    new Color3(0.35, 0.25, 0.15),
+  beltRail:    new Color3(0.48, 0.33, 0.19),
+  boxFront:    new Color3(0.78, 0.58, 0.23),
+  boxSide:     new Color3(0.54, 0.39, 0.12),
+  boxTop:      new Color3(0.88, 0.67, 0.31),
+  tape:        new Color3(1.00, 0.88, 0.63),
+  roller:      new Color3(0.33, 0.33, 0.40),
+  floor:       new Color3(0.07, 0.07, 0.10),
+  wall:        new Color3(0.10, 0.10, 0.18),
+  shelfWood:   new Color3(0.16, 0.12, 0.06),
+  shelfEdge:   new Color3(0.28, 0.21, 0.12),
+  legDark:     new Color3(0.10, 0.10, 0.15),
+  vest:        new Color3(0.91, 0.63, 0.12),
+  pants:       new Color3(0.20, 0.27, 0.40),
+  skin:        new Color3(0.94, 0.75, 0.56),
+  helmet:      new Color3(1.00, 0.40, 0.00),
+  boots:       new Color3(0.13, 0.13, 0.13),
+  lightWarm:   new Color3(1.00, 0.96, 0.88),
+};
+
+// ─── Box colours for shelf items ──────────────────────────────────────────────
+const SHELF_COLS = [
+  new Color3(0.78, 0.25, 0.25), new Color3(0.25, 0.25, 0.78),
+  new Color3(0.25, 0.67, 0.25), new Color3(0.78, 0.65, 0.25),
+  new Color3(0.65, 0.25, 0.78), new Color3(0.25, 0.65, 0.78),
+];
+
+// ─────────────────────────────────────────────────────────────────────────────
+export class GameScene {
+  constructor(engine) {
+    this.engine = engine;
+    this.scene  = new Scene(engine);
+    this.scene.clearColor = new Color4(0.04, 0.04, 0.10, 1);
+
+    this._initState();
+    this._buildScene();
+    this._buildUI();
+    this._setupInput();
+    this._loadOrder();
+
+    this.scene.onBeforeRenderObservable.add(() => {
+      this._update(engine.getDeltaTime());
+    });
   }
 
-  create() {
+  // ─── State ─────────────────────────────────────────────────────────────────
+
+  _initState() {
     this.orderIndex      = 0;
     this.score           = 0;
     this.lives           = INITIAL_LIVES;
@@ -58,536 +102,763 @@ export class GameScene extends Phaser.Scene {
     this.phase           = PHASE.ITEMS;
     this.labelFieldIndex = 0;
     this.packedItems     = [];
-    this.beltOffset      = 0;
     this._boxSpeed       = 0;
     this._orderActive    = false;
     this._timerExpired   = false;
     this._paused         = false;
-    this._beltY          = Math.round(H * 0.56);
-    this._beltH          = 70;
-
-    this._buildBackground();
-    this._buildShelves();
-    this._buildLights();
-    this._buildWorker();     // added before belt → belt covers lower body naturally
-    this._buildBelt();       // covers worker's lower body
-    this._buildBox();        // added after belt → sits on top of belt
-    this._buildUI();
-    this._loadOrder();
-    this._setupInput();
+    this.currentOrder    = null;
+    this.currentTarget   = '';
+    this.remainingItems  = [];
+    this._beltScroll     = 0;
+    this._labelText      = '';
+    this._armAnim        = null;   // { phase, t }
+    this._thrownItem     = null;   // { mesh, sx,sy,sz, ex,ey,ez, t, dur }
+    this._boxExitAnim    = null;   // { speed }
+    this._feedbackTimer  = 0;
+    this._cursorBlink    = 0;
+    this._cursorVisible  = true;
   }
 
-  update(time, delta) {
+  // ─── Scene building ────────────────────────────────────────────────────────
+
+  _buildScene() {
+    this._setupCamera();
+    this._setupLights();
+    this._buildEnvironment();
+    this._buildBelt();
+    this._buildBox();
+    this._buildWorker();
+  }
+
+  _setupCamera() {
+    const cam = new ArcRotateCamera('cam',
+      -Math.PI / 2,   // alpha: look from front (neg-Z)
+       Math.PI / 3.6, // beta:  50° from top
+       16,            // radius
+      new Vector3(0, 0.6, BELT_CZ), this.scene
+    );
+    cam.fov = 1.05;
+    cam.detachControl();
+    this._camera = cam;
+  }
+
+  _setupLights() {
+    // Ambient fill
+    const hemi = new HemisphericLight('hemi', new Vector3(0, 1, 0), this.scene);
+    hemi.intensity = 0.55;
+    hemi.diffuse   = new Color3(0.7, 0.75, 0.9);
+    hemi.groundColor = new Color3(0.05, 0.05, 0.08);
+
+    // Key directional (gives shading to boxes/worker)
+    const dir = new DirectionalLight('dir', new Vector3(0.6, -1.2, 0.8), this.scene);
+    dir.intensity = 1.1;
+    dir.diffuse   = C.lightWarm;
+    this._dirLight = dir;
+
+    // Ceiling point lights above belt
+    [-5, 0, 5].forEach(lx => {
+      const pl = new PointLight('pl' + lx, new Vector3(lx, 5.2, BELT_CZ), this.scene);
+      pl.intensity = 0.45;
+      pl.range     = 10;
+      pl.diffuse   = C.lightWarm;
+    });
+  }
+
+  _buildEnvironment() {
+    const scene = this.scene;
+
+    // ── Floor ──────────────────────────────────────────────────────────────
+    const floor = MeshBuilder.CreateGround('floor', { width: 40, height: 20 }, scene);
+    floor.position.z = 4;
+    floor.material = mkMat('floorMat', C.floor, scene, { specular: false });
+
+    // Floor tile lines (DynamicTexture grid)
+    const floorTex = new DynamicTexture('floorTex', { width: 512, height: 512 }, scene);
+    const fc = floorTex.getContext();
+    fc.fillStyle = '#111118';
+    fc.fillRect(0, 0, 512, 512);
+    fc.strokeStyle = '#181820';
+    fc.lineWidth = 2;
+    for (let i = 0; i <= 8; i++) {
+      fc.beginPath(); fc.moveTo(i * 64, 0); fc.lineTo(i * 64, 512); fc.stroke();
+      fc.beginPath(); fc.moveTo(0, i * 64); fc.lineTo(512, i * 64); fc.stroke();
+    }
+    floorTex.update();
+    const floorMat2 = new StandardMaterial('floorMat2', scene);
+    floorMat2.diffuseTexture = floorTex;
+    floorMat2.diffuseTexture.uScale = 5;
+    floorMat2.diffuseTexture.vScale = 2.5;
+    floorMat2.specularColor = Color3.Black();
+    floor.material = floorMat2;
+
+    // ── Back wall ──────────────────────────────────────────────────────────
+    const wallBack = MeshBuilder.CreateBox('wallBack', { width: 40, height: 8, depth: 0.2 }, scene);
+    wallBack.position.set(0, 4, 5.5);
+    wallBack.material = mkMat('wallMat', C.wall, scene, { specular: false });
+
+    // ── Left & right walls ────────────────────────────────────────────────
+    [-14, 14].forEach((wx, i) => {
+      const w = MeshBuilder.CreateBox('wall' + i, { width: 0.2, height: 8, depth: 20 }, scene);
+      w.position.set(wx, 4, 0);
+      w.material = mkMat('sideMat', C.wall, scene, { specular: false });
+    });
+
+    // ── Ceiling ────────────────────────────────────────────────────────────
+    const ceil = MeshBuilder.CreateBox('ceil', { width: 40, height: 0.2, depth: 20 }, scene);
+    ceil.position.set(0, 5.8, 0);
+    ceil.material = mkMat('ceilMat', new Color3(0.08, 0.08, 0.12), scene);
+
+    // ── Ceiling light fixtures ─────────────────────────────────────────────
+    [-5, 0, 5].forEach(lx => {
+      const fix = MeshBuilder.CreateBox('fix' + lx, { width: 1.2, height: 0.1, depth: 0.5 }, scene);
+      fix.position.set(lx, 5.75, BELT_CZ);
+      fix.material = mkMat('fixMat', C.lightWarm, scene, {
+        emissive: new Color3(0.95, 0.9, 0.75),
+      });
+      const glow = MeshBuilder.CreateBox('glow' + lx, { width: 1.0, height: 0.05, depth: 0.35 }, scene);
+      glow.position.set(lx, 5.68, BELT_CZ);
+      glow.material = mkMat('glowMat', null, scene, {
+        emissive: new Color3(1, 0.98, 0.9),
+      });
+    });
+
+    // ── Shelves (left & right sides) ──────────────────────────────────────
+    this._buildShelf(-9.5, scene);
+    this._buildShelf( 9.5, scene);
+  }
+
+  _buildShelf(cx, scene) {
+    const shelfMat = mkMat('sm' + cx, C.shelfWood, scene, { specular: false });
+    const edgeMat  = mkMat('em' + cx, C.shelfEdge, scene, { specular: false });
+    const side     = cx < 0 ? 1 : -1;
+    const depth    = 2.5;
+    const width    = 2.4;
+    const shelfZ   = BELT_CZ;
+
+    // Back panel
+    const back = MeshBuilder.CreateBox('back' + cx, { width: 0.1, height: 3.8, depth }, scene);
+    back.position.set(cx, 1.9, shelfZ);
+    back.material = edgeMat;
+
+    // Side uprights
+    [cx - side * width / 2, cx + side * width / 2].forEach(ux => {
+      const up = MeshBuilder.CreateBox('up' + ux, { width: 0.1, height: 3.8, depth: 0.12 }, scene);
+      up.position.set(ux, 1.9, shelfZ);
+      up.material = edgeMat;
+    });
+
+    // Shelves at 3 heights + product boxes
+    [0.8, 1.9, 3.0].forEach((sy, si) => {
+      const shelf = MeshBuilder.CreateBox('shelf' + cx + si, { width, height: 0.1, depth }, scene);
+      shelf.position.set(cx - side * 0.1, sy, shelfZ);
+      shelf.material = shelfMat;
+
+      // Product boxes on shelf
+      for (let bi = 0; bi < 3; bi++) {
+        const bw = 0.45 + Math.random() * 0.2;
+        const bh = 0.4 + Math.random() * 0.3;
+        const item = MeshBuilder.CreateBox('prod' + cx + si + bi, { width: bw, height: bh, depth: bw * 0.9 }, scene);
+        const bx = cx - side * (width / 2 - 0.3 - bi * 0.7);
+        item.position.set(bx, sy + 0.05 + bh / 2, shelfZ);
+        const col = SHELF_COLS[(si * 3 + bi) % SHELF_COLS.length];
+        item.material = mkMat('prod' + cx + si + bi, col, scene);
+      }
+    });
+  }
+
+  // ─── Belt ──────────────────────────────────────────────────────────────────
+
+  _buildBelt() {
+    const scene = this.scene;
+
+    // Main belt body
+    const belt = MeshBuilder.CreateBox('belt', {
+      width: BELT_LEN, height: BELT_H, depth: BELT_DEPTH,
+    }, scene);
+    belt.position.set(0, BELT_H / 2, BELT_CZ);
+
+    // Animated striped texture
+    const beltTex = new DynamicTexture('beltTex', { width: 256, height: 64 }, scene);
+    const bc = beltTex.getContext();
+    bc.fillStyle = '#3a2e22';
+    bc.fillRect(0, 0, 256, 64);
+    bc.fillStyle = '#251e14';
+    for (let x = 0; x < 256; x += 40) bc.fillRect(x, 0, 20, 64);
+    beltTex.update();
+    beltTex.uScale = 8;
+
+    const beltMat = new StandardMaterial('beltMat', scene);
+    beltMat.diffuseTexture = beltTex;
+    beltMat.specularColor  = Color3.Black();
+    belt.material = beltMat;
+
+    this._beltTex = beltTex;
+
+    // Top edge rails
+    [-(BELT_DEPTH / 2 + 0.06), BELT_DEPTH / 2 + 0.06].forEach(rz => {
+      const rail = MeshBuilder.CreateBox('rail', { width: BELT_LEN, height: 0.09, depth: 0.14 }, scene);
+      rail.position.set(0, BELT_H + 0.045, BELT_CZ + rz);
+      rail.material = mkMat('railMat', C.beltRail, scene);
+    });
+
+    // Front face strip (visible dark front face)
+    const front = MeshBuilder.CreateBox('beltFront', { width: BELT_LEN, height: BELT_H, depth: 0.12 }, scene);
+    front.position.set(0, BELT_H / 2, -0.06);
+    front.material = mkMat('frontMat', C.beltEdge, scene);
+
+    // End rollers
+    [-BELT_LEN / 2, BELT_LEN / 2].forEach(rx => {
+      const roller = MeshBuilder.CreateCylinder('roller' + rx, {
+        diameter: BELT_DEPTH * 0.85, height: BELT_DEPTH + 0.3, tessellation: 14,
+      }, scene);
+      roller.rotation.z = Math.PI / 2;
+      roller.position.set(rx, BELT_H / 2, BELT_CZ);
+      roller.material = mkMat('rollerMat', C.roller, scene);
+
+      const hub = MeshBuilder.CreateCylinder('hub' + rx, {
+        diameter: BELT_DEPTH * 0.35, height: BELT_DEPTH + 0.35, tessellation: 10,
+      }, scene);
+      hub.rotation.z = Math.PI / 2;
+      hub.position.set(rx, BELT_H / 2, BELT_CZ);
+      hub.material = mkMat('hubMat', new Color3(0.55, 0.55, 0.65), scene);
+    });
+
+    // Support legs (two pairs)
+    [-7, 7].forEach(lx => {
+      const leg = MeshBuilder.CreateBox('leg' + lx, { width: 0.22, height: 1.4, depth: 0.22 }, scene);
+      leg.position.set(lx, -0.7, BELT_CZ);
+      leg.material = mkMat('legMat', C.legDark, scene);
+
+      const foot = MeshBuilder.CreateBox('foot' + lx, { width: 0.6, height: 0.1, depth: 0.55 }, scene);
+      foot.position.set(lx, -1.4, BELT_CZ);
+      foot.material = mkMat('footMat', C.legDark, scene);
+    });
+  }
+
+  // ─── Shipping box ──────────────────────────────────────────────────────────
+
+  _buildBox() {
+    const scene = this.scene;
+
+    this._boxMesh = MeshBuilder.CreateBox('box', {
+      width: BOX_SIZE, height: BOX_SIZE, depth: BOX_SIZE,
+    }, scene);
+    this._boxMesh.position.set(BOX_START_X, BOX_Y, BELT_CZ);
+    this._boxMesh.material = mkMat('boxMat', C.boxFront, scene);
+
+    // Darker sides via child planes (simulate multi-material)
+    const sideL = MeshBuilder.CreatePlane('sideL', { width: BOX_SIZE, height: BOX_SIZE }, scene);
+    sideL.parent   = this._boxMesh;
+    sideL.position = new Vector3(BOX_SIZE / 2 + 0.001, 0, 0);
+    sideL.rotation = new Vector3(0, Math.PI / 2, 0);
+    sideL.material = mkMat('sideLMat', C.boxSide, scene, { backFaceCulling: false });
+
+    const sideR = sideL.clone('sideR');
+    sideR.parent   = this._boxMesh;
+    sideR.position = new Vector3(-(BOX_SIZE / 2 + 0.001), 0, 0);
+    sideR.rotation = new Vector3(0, -Math.PI / 2, 0);
+    sideR.material = mkMat('sideRMat', C.boxSide, scene, { backFaceCulling: false });
+
+    const topFace = MeshBuilder.CreatePlane('topFace', { width: BOX_SIZE, height: BOX_SIZE }, scene);
+    topFace.parent   = this._boxMesh;
+    topFace.position = new Vector3(0, BOX_SIZE / 2 + 0.001, 0);
+    topFace.rotation = new Vector3(-Math.PI / 2, 0, 0);
+    topFace.material = mkMat('topMat', C.boxTop, scene, { backFaceCulling: false });
+
+    // Open flaps
+    const flapMat = mkMat('flapMat', C.boxTop, scene, { backFaceCulling: false });
+    const flapGeo = { width: BOX_SIZE * 0.47, height: 0.05, depth: BOX_SIZE - 0.04 };
+    [-1, 1].forEach(side => {
+      const flap = MeshBuilder.CreateBox('flap' + side, flapGeo, scene);
+      flap.parent   = this._boxMesh;
+      flap.position = new Vector3(side * BOX_SIZE * 0.25, BOX_SIZE / 2 + 0.025, 0);
+      flap.rotation = new Vector3(0, 0, side * 0.45);
+      flap.material = flapMat;
+    });
+
+    // Tape strip
+    const tapeMesh = MeshBuilder.CreateBox('tape', {
+      width: BOX_SIZE + 0.01, height: BOX_SIZE + 0.01, depth: 0.13,
+    }, scene);
+    tapeMesh.parent   = this._boxMesh;
+    tapeMesh.position = new Vector3(0, 0, 0);
+    tapeMesh.material = mkMat('tapeMat', C.tape, scene, { alpha: 0.55 });
+
+    // Shipping label — DynamicTexture on a plane stuck to front face
+    const labelPlane = MeshBuilder.CreatePlane('label', { width: 0.85, height: 0.58 }, scene);
+    labelPlane.parent   = this._boxMesh;
+    labelPlane.position = new Vector3(-0.18, -0.08, -(BOX_SIZE / 2 + 0.006));
+    // CreatePlane faces +Z by default; box front face is at -Z, so rotate 180° to face camera
+    labelPlane.rotation = new Vector3(0, Math.PI, 0);
+
+    this._labelTex = new DynamicTexture('labelTex', { width: 256, height: 175 }, scene);
+    const labelMat = new StandardMaterial('labelMat', scene);
+    labelMat.diffuseTexture = this._labelTex;
+    labelMat.emissiveColor  = new Color3(0.95, 0.9, 0.85);
+    labelMat.disableLighting = true;
+    labelMat.backFaceCulling = false;
+    labelPlane.material = labelMat;
+
+    this._updateLabelTex('');
+  }
+
+  _updateLabelTex(text) {
+    const ctx = this._labelTex.getContext();
+    ctx.clearRect(0, 0, 256, 175);
+    ctx.fillStyle = '#f5f0e0';
+    ctx.fillRect(0, 0, 256, 175);
+    ctx.strokeStyle = '#aaa090';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(3, 3, 250, 169);
+    if (text) {
+      ctx.fillStyle = '#222222';
+      ctx.font = 'bold 24px monospace';
+      text.split('\n').forEach((line, i) => ctx.fillText(line, 14, 44 + i * 32, 228));
+    }
+    this._labelTex.update();
+  }
+
+  // ─── Worker ────────────────────────────────────────────────────────────────
+
+  _buildWorker() {
+    const scene = this.scene;
+
+    this._workerRoot = new TransformNode('workerRoot', scene);
+    this._workerRoot.position.set(BOX_START_X - 1.2, 0, -0.35);
+
+    const add = (name, dims, pos, col, parent) => {
+      const m = MeshBuilder.CreateBox(name, dims, scene);
+      m.parent   = parent || this._workerRoot;
+      m.position = new Vector3(...pos);
+      m.material = mkMat(name + 'M', col, scene);
+      return m;
+    };
+
+    // Boots / legs / body / head / helmet
+    add('bootL', { width: 0.28, height: 0.22, depth: 0.35 }, [-0.18, 0.11, 0], C.boots);
+    add('bootR', { width: 0.28, height: 0.22, depth: 0.35 }, [ 0.18, 0.11, 0], C.boots);
+    add('legL',  { width: 0.26, height: 0.54, depth: 0.26 }, [-0.17, 0.52, 0], C.pants);
+    add('legR',  { width: 0.26, height: 0.54, depth: 0.26 }, [ 0.17, 0.52, 0], C.pants);
+    add('body',  { width: 0.64, height: 0.62, depth: 0.34 }, [0, 1.06, 0], C.vest);
+
+    // Safety stripe on vest (emissive yellow-green)
+    add('stripe', { width: 0.66, height: 0.08, depth: 0.36 }, [0, 1.00, 0], null)
+      .material = mkMat('stripeM', new Color3(0.9, 0.8, 0.1), scene, {
+        emissive: new Color3(0.3, 0.25, 0.0),
+      });
+
+    add('neck',  { width: 0.20, height: 0.18, depth: 0.20 }, [0, 1.46, 0], C.skin);
+    add('head',  { width: 0.42, height: 0.44, depth: 0.38 }, [0, 1.82, 0], C.skin);
+
+    // Helmet
+    add('helmBase', { width: 0.50, height: 0.18, depth: 0.46 }, [0, 2.06, 0], C.helmet);
+    add('helmBrim', { width: 0.62, height: 0.06, depth: 0.52 }, [0, 1.98, 0], C.helmet);
+
+    // Eyes
+    [[-0.11, 1.85, -0.2], [0.11, 1.85, -0.2]].forEach((p, i) => {
+      const eye = MeshBuilder.CreateBox('eye' + i, { width: 0.07, height: 0.07, depth: 0.05 }, scene);
+      eye.parent   = this._workerRoot;
+      eye.position = new Vector3(...p);
+      eye.material = mkMat('eyeM', new Color3(0.1, 0.1, 0.1), scene);
+    });
+
+    // Left arm (static)
+    add('armL', { width: 0.22, height: 0.54, depth: 0.22 }, [-0.46, 1.02, 0], C.vest);
+
+    // Right arm (animated — separate node for pivot)
+    this._armPivot = new TransformNode('armPivot', scene);
+    this._armPivot.parent   = this._workerRoot;
+    this._armPivot.position = new Vector3(0.46, 1.34, 0); // shoulder
+
+    this._workerArm = MeshBuilder.CreateBox('armR', {
+      width: 0.22, height: 0.54, depth: 0.22,
+    }, scene);
+    this._workerArm.parent   = this._armPivot;
+    this._workerArm.position = new Vector3(0, -0.27, 0); // hang from pivot
+    this._workerArm.material = mkMat('armRM', C.vest, scene);
+
+    // Glove
+    const glove = MeshBuilder.CreateBox('glove', { width: 0.18, height: 0.18, depth: 0.18 }, scene);
+    glove.parent   = this._workerArm;
+    glove.position = new Vector3(0, -0.32, 0);
+    glove.material = mkMat('gloveM', new Color3(0.2, 0.27, 0.13), scene);
+  }
+
+  // ─── GUI / HUD ─────────────────────────────────────────────────────────────
+
+  _buildUI() {
+    this._gui = AdvancedDynamicTexture.CreateFullscreenUI('HUD', true, this.scene);
+
+    this._buildTopPanel();
+    this._buildTimerBar();
+    this._buildBottomPanel();
+    this._buildPauseButton();
+  }
+
+  _buildTopPanel() {
+    const gui = this._gui;
+
+    // Background panel
+    const panel = new Rectangle('topPanel');
+    panel.width          = '100%';
+    panel.height         = '130px';
+    panel.background     = 'rgba(8,8,20,0.93)';
+    panel.thickness      = 0;
+    panel.cornerRadius   = 0;
+    panel.verticalAlignment   = Control.VERTICAL_ALIGNMENT_TOP;
+    panel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    gui.addControl(panel);
+
+    // Accent bar
+    const accent = new Rectangle('accent');
+    accent.width  = '100%';
+    accent.height = '3px';
+    accent.background   = '#6c63ff';
+    accent.thickness    = 0;
+    accent.verticalAlignment   = Control.VERTICAL_ALIGNMENT_TOP;
+    accent.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    gui.addControl(accent);
+
+    // Order text
+    this._orderText = this._makeText('orderText', '', '17px', '#e8e8ff', 'bold');
+    this._orderText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    this._orderText.left  = '16px';
+    this._orderText.top   = '14px';
+    this._orderText.verticalAlignment   = Control.VERTICAL_ALIGNMENT_TOP;
+    this._orderText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    gui.addControl(this._orderText);
+
+    // Score text
+    this._scoreText = this._makeText('scoreText', 'Score: 0', '15px', '#ffdd57', 'bold');
+    this._scoreText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+    this._scoreText.left  = '-14px';
+    this._scoreText.top   = '14px';
+    this._scoreText.verticalAlignment   = Control.VERTICAL_ALIGNMENT_TOP;
+    this._scoreText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+    gui.addControl(this._scoreText);
+
+    // Item list text
+    this._itemListText = this._makeText('itemList', '', '15px', '#aaaacc');
+    this._itemListText.top  = '52px';
+    this._itemListText.verticalAlignment   = Control.VERTICAL_ALIGNMENT_TOP;
+    this._itemListText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    gui.addControl(this._itemListText);
+
+    // Instructions subtitle
+    this._itemsTitle = this._makeText('subtitle', 'TYPE EACH ITEM TO PACK IT', '13px', '#9090b8');
+    this._itemsTitle.top  = '88px';
+    this._itemsTitle.verticalAlignment   = Control.VERTICAL_ALIGNMENT_TOP;
+    this._itemsTitle.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    gui.addControl(this._itemsTitle);
+
+    // Lives
+    this._livesText = this._makeText('lives', '', '22px', '#ff3355');
+    this._livesText.top   = '52px';
+    this._livesText.left  = '-14px';
+    this._livesText.verticalAlignment   = Control.VERTICAL_ALIGNMENT_TOP;
+    this._livesText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+    gui.addControl(this._livesText);
+
+    this._updateLives();
+  }
+
+  _buildTimerBar() {
+    const gui = this._gui;
+
+    const timerBg = new Rectangle('timerBg');
+    timerBg.width      = '100%';
+    timerBg.height     = '8px';
+    timerBg.top        = '130px';
+    timerBg.background = '#111122';
+    timerBg.thickness  = 0;
+    timerBg.verticalAlignment   = Control.VERTICAL_ALIGNMENT_TOP;
+    timerBg.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    gui.addControl(timerBg);
+
+    this._timerFill = new Rectangle('timerFill');
+    this._timerFill.width      = '100%';
+    this._timerFill.height     = '8px';
+    this._timerFill.top        = '130px';
+    this._timerFill.background = '#00cc44';
+    this._timerFill.thickness  = 0;
+    this._timerFill.verticalAlignment   = Control.VERTICAL_ALIGNMENT_TOP;
+    this._timerFill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    gui.addControl(this._timerFill);
+
+    // Progress bar
+    const progBg = new Rectangle('progBg');
+    progBg.width      = '100%';
+    progBg.height     = '5px';
+    progBg.top        = '138px';
+    progBg.background = '#1a1a28';
+    progBg.thickness  = 0;
+    progBg.verticalAlignment   = Control.VERTICAL_ALIGNMENT_TOP;
+    progBg.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    gui.addControl(progBg);
+
+    this._progressFill = new Rectangle('progFill');
+    this._progressFill.width      = '0%';
+    this._progressFill.height     = '5px';
+    this._progressFill.top        = '138px';
+    this._progressFill.background = '#6c63ff';
+    this._progressFill.thickness  = 0;
+    this._progressFill.verticalAlignment   = Control.VERTICAL_ALIGNMENT_TOP;
+    this._progressFill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    gui.addControl(this._progressFill);
+  }
+
+  _buildBottomPanel() {
+    const gui = this._gui;
+
+    // Panel background
+    const panel = new Rectangle('botPanel');
+    panel.width          = '100%';
+    panel.height         = '200px';
+    panel.background     = 'rgba(8,8,20,0.96)';
+    panel.thickness      = 1;
+    panel.color          = '#3a3a60';
+    panel.cornerRadius   = 22;
+    panel.verticalAlignment   = Control.VERTICAL_ALIGNMENT_BOTTOM;
+    panel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    gui.addControl(panel);
+
+    // Word to type (inside a highlight box)
+    this._wordBubble = new Rectangle('bubble');
+    this._wordBubble.width          = '296px';
+    this._wordBubble.height         = '68px';
+    this._wordBubble.top            = '-148px';
+    this._wordBubble.background     = 'rgba(108,99,255,0.14)';
+    this._wordBubble.thickness      = 2;
+    this._wordBubble.color          = '#6c63ff';
+    this._wordBubble.cornerRadius   = 14;
+    this._wordBubble.verticalAlignment   = Control.VERTICAL_ALIGNMENT_BOTTOM;
+    this._wordBubble.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    gui.addControl(this._wordBubble);
+
+    this._wordText = this._makeText('word', '', '34px', '#ffffff', 'bold');
+    this._wordText.top  = '-148px';
+    this._wordText.verticalAlignment   = Control.VERTICAL_ALIGNMENT_BOTTOM;
+    this._wordText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    gui.addControl(this._wordText);
+
+    // Typed display
+    this._typedDisplay = this._makeText('typed', '', '26px', '#ffdd57');
+    this._typedDisplay.top  = '-94px';
+    this._typedDisplay.verticalAlignment   = Control.VERTICAL_ALIGNMENT_BOTTOM;
+    this._typedDisplay.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    gui.addControl(this._typedDisplay);
+
+    // Cursor
+    this._cursorText = this._makeText('cursor', '|', '26px', '#ffdd57');
+    this._cursorText.top   = '-94px';
+    this._cursorText.left  = '0px';
+    this._cursorText.verticalAlignment   = Control.VERTICAL_ALIGNMENT_BOTTOM;
+    this._cursorText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    gui.addControl(this._cursorText);
+
+    // Hint
+    const hint = this._makeText('hint', 'type word  ·  press Enter', '13px', '#3a3a52');
+    hint.top  = '-58px';
+    hint.verticalAlignment   = Control.VERTICAL_ALIGNMENT_BOTTOM;
+    hint.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    gui.addControl(hint);
+
+    // Feedback text (above panel)
+    this._feedbackText = this._makeText('feedback', '', '20px', '#00ff88', 'bold');
+    this._feedbackText.top  = '-210px';
+    this._feedbackText.alpha = 0;
+    this._feedbackText.verticalAlignment   = Control.VERTICAL_ALIGNMENT_BOTTOM;
+    this._feedbackText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    gui.addControl(this._feedbackText);
+  }
+
+  _buildPauseButton() {
+    const gui = this._gui;
+
+    const btnBg = new Rectangle('pauseBg');
+    btnBg.width        = '40px';
+    btnBg.height       = '40px';
+    btnBg.left         = '10px';
+    btnBg.top          = '46px';
+    btnBg.background   = 'rgba(8,8,20,0.9)';
+    btnBg.thickness    = 1;
+    btnBg.color        = '#3a3a60';
+    btnBg.cornerRadius = 8;
+    btnBg.verticalAlignment   = Control.VERTICAL_ALIGNMENT_TOP;
+    btnBg.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    btnBg.isPointerBlocker = true;
+    gui.addControl(btnBg);
+
+    this._pauseIcon = this._makeText('pauseIcon', '⏸', '18px', '#aaaacc');
+    this._pauseIcon.left  = '10px';
+    this._pauseIcon.top   = '46px';
+    this._pauseIcon.verticalAlignment   = Control.VERTICAL_ALIGNMENT_TOP;
+    this._pauseIcon.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    gui.addControl(this._pauseIcon);
+
+    btnBg.onPointerClickObservable.add(() => this._togglePause());
+
+    // Pause overlay
+    this._pauseOverlay = new Rectangle('pauseOverlay');
+    this._pauseOverlay.width      = '100%';
+    this._pauseOverlay.height     = '100%';
+    this._pauseOverlay.background = 'rgba(0,0,0,0.72)';
+    this._pauseOverlay.thickness  = 0;
+    this._pauseOverlay.isVisible  = false;
+    this._pauseOverlay.isPointerBlocker = true;
+    gui.addControl(this._pauseOverlay);
+
+    const pausedLabel = this._makeText('pausedLabel', 'PAUSED', '36px', '#ffffff', 'bold');
+    pausedLabel.top  = '-40px';
+    pausedLabel.verticalAlignment   = Control.VERTICAL_ALIGNMENT_CENTER;
+    pausedLabel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this._pauseOverlay.addControl(pausedLabel);
+
+    const resumeBtn = new Rectangle('resumeBtn');
+    resumeBtn.width        = '200px';
+    resumeBtn.height       = '50px';
+    resumeBtn.top          = '40px';
+    resumeBtn.background   = 'rgba(108,99,255,0.3)';
+    resumeBtn.thickness    = 2;
+    resumeBtn.color        = '#6c63ff';
+    resumeBtn.cornerRadius = 12;
+    resumeBtn.verticalAlignment   = Control.VERTICAL_ALIGNMENT_CENTER;
+    resumeBtn.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    resumeBtn.isPointerBlocker = true;
+    resumeBtn.onPointerClickObservable.add(() => this._togglePause());
+    this._pauseOverlay.addControl(resumeBtn);
+
+    const resumeLabel = this._makeText('resumeLabel', '▶  RESUME', '22px', '#6c63ff', 'bold');
+    resumeLabel.top  = '40px';
+    resumeLabel.verticalAlignment   = Control.VERTICAL_ALIGNMENT_CENTER;
+    resumeLabel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this._pauseOverlay.addControl(resumeLabel);
+  }
+
+  _makeText(name, text, size, color, style = 'normal') {
+    const t = new TextBlock(name, text);
+    t.fontSize  = size;
+    t.color     = color;
+    t.fontStyle = style;
+    t.fontFamily = 'monospace';
+    return t;
+  }
+
+  _togglePause() {
+    this._paused = !this._paused;
+    this._pauseOverlay.isVisible = this._paused;
+    this._pauseIcon.text = this._paused ? '▶' : '⏸';
+  }
+
+  _updateLives() {
+    const full  = '❤ '.repeat(this.lives).trim();
+    const empty = ' ♡'.repeat(INITIAL_LIVES - this.lives).trim();
+    this._livesText.text = full + (empty ? ' ' + empty : '');
+  }
+
+  // ─── Game loop ─────────────────────────────────────────────────────────────
+
+  _update(deltaMs) {
     if (this._paused) return;
 
-    // ── Animate belt stripes ──────────────────────────────────────────
-    this.beltOffset = (this.beltOffset + delta * 0.09) % 40;
-    const sy = this._beltY - this._beltH / 2 + 6;
-    const sh = this._beltH - 12;
-    this._beltSurface.clear();
-    this._beltSurface.fillStyle(C.beltBody);
-    this._beltSurface.fillRect(0, sy, W, sh);
-    this._beltSurface.fillStyle(C.beltStripe, 0.7);
-    for (let x = -20 + this.beltOffset; x < W + 20; x += 40) {
-      this._beltSurface.fillRect(x, sy, 20, sh);
+    // Belt scroll animation
+    this._beltScroll += deltaMs * 0.00025;
+    this._beltTex.uOffset = this._beltScroll;
+
+    // Arm animation
+    this._updateArmAnim(deltaMs);
+
+    // Thrown item parabola
+    this._updateThrownItem(deltaMs);
+
+    // Box exit animation (complete order)
+    if (this._boxExitAnim) {
+      this._boxMesh.position.x += this._boxExitAnim.speed * (deltaMs / 1000);
+      if (this._boxMesh.position.x > BOX_END_X + 3) {
+        this._boxExitAnim = null;
+        this.time.delayedCall?.(600, () => { this.orderIndex++; this._loadOrder(); });
+      }
     }
 
-    // ── Move box ──────────────────────────────────────────────────────
+    // Cursor blink
+    this._cursorBlink += deltaMs;
+    if (this._cursorBlink > 520) {
+      this._cursorBlink = 0;
+      this._cursorVisible = !this._cursorVisible;
+      this._cursorText.isVisible = this._cursorVisible;
+    }
+
+    // Feedback fade
+    if (this._feedbackTimer > 0) {
+      this._feedbackTimer -= deltaMs;
+      this._feedbackText.alpha = Math.max(0, this._feedbackTimer / 1500);
+    }
+
     if (!this._orderActive) return;
 
-    this.boxContainer.x += this._boxSpeed * (delta / 1000);
-    this.workerContainer.x = this.boxContainer.x;
+    // Move box
+    this._boxMesh.position.x += this._boxSpeed * (deltaMs / 1000);
+    this._workerRoot.position.x = this._boxMesh.position.x - 1.2;
 
-    // Update timer bar (color green → yellow → red as box nears end)
-    const travelTotal = W + BOX_W - (BOX_W / 2 + 20);
-    const traveled    = this.boxContainer.x - (BOX_W / 2 + 20);
-    const progress    = Math.min(1, traveled / travelTotal);
-    const timeLeft    = 1 - progress;
-    const r  = timeLeft > 0.5 ? Math.floor((1 - timeLeft) * 2 * 255) : 255;
-    const gv = timeLeft < 0.5 ? Math.floor(timeLeft * 2 * 255) : 255;
-    this.timerBar.fillColor = (r << 16) | (gv << 8);
-    this.timerBar.width = Math.max(0, W * timeLeft);
+    // Timer bar: color + width
+    const traveled = this._boxMesh.position.x - BOX_START_X;
+    const progress = clamp(traveled / BOX_TRAVEL, 0, 1);
+    const left = 1 - progress;
+    const r  = left > 0.5 ? Math.floor((1 - left) * 2 * 255) : 255;
+    const gv = left < 0.5 ? Math.floor(left * 2 * 255) : 255;
+    const hex = '#' + r.toString(16).padStart(2,'0') + gv.toString(16).padStart(2,'0') + '00';
+    this._timerFill.background = hex;
+    this._timerFill.width = (left * 100).toFixed(1) + '%';
 
-    // Box exited right edge → time's up
-    if (this.boxContainer.x > W + BOX_W && !this._timerExpired) {
+    // Check exit
+    if (this._boxMesh.position.x > BOX_END_X && !this._timerExpired) {
       this._timerExpired = true;
       this._onTimerExpired();
     }
   }
 
-  // ─── Background ──────────────────────────────────────────────────────
-
-  _buildBackground() {
-    const g = this.add.graphics();
-
-    // Gradient wall
-    const bands = 10;
-    for (let i = 0; i < bands; i++) {
-      const col = Phaser.Display.Color.Interpolate.ColorWithColor(
-        Phaser.Display.Color.ValueToColor(C.bgTop),
-        Phaser.Display.Color.ValueToColor(C.bgBot),
-        bands, i
-      );
-      g.fillStyle(Phaser.Display.Color.GetColor(col.r, col.g, col.b));
-      g.fillRect(0, (H * 0.58 / bands) * i, W, H * 0.58 / bands + 1);
-    }
-
-    // Floor
-    g.fillStyle(C.floorDark);
-    g.fillRect(0, H * 0.58, W, H * 0.42);
-
-    // Perspective floor lines
-    g.lineStyle(1, C.floorLight, 0.5);
-    for (let i = 0; i <= 10; i++) g.lineBetween(W / 2, H * 0.58, (W / 10) * i, H);
-    for (let row = 1; row <= 5; row++) g.lineBetween(0, H * 0.58 + (H * 0.42 / 5) * row, W, H * 0.58 + (H * 0.42 / 5) * row);
-
-    // Back wall
-    g.fillStyle(C.wall, 0.95);
-    g.fillRect(0, 0, W, H * 0.58);
-
-    g.fillStyle(C.shelfEdge);
-    g.fillRect(0, H * 0.565, W, 6);
-
-    // Ceiling ambient strips
-    g.fillStyle(0xfffbe0, 0.08);
-    [[50, 110], [220, 110], [370, 80]].forEach(([x, w]) => g.fillRect(x, 0, w, 3));
-  }
-
-  _buildShelves() {
-    const g = this.add.graphics();
-    this._drawShelf(g, 0, 90, 130, 280);
-    this._drawShelf(g, W - 130, 90, 130, 280);
-
-    const cols = [0xc84040, 0x4040c8, 0x40a840, 0xc8a040, 0xa040c8, 0x40a8c8];
-    const ys   = [120, 200, 275];
-
-    [0, 1].forEach(side => {
-      ys.forEach((sy, yi) => {
-        for (let bx = 0; bx < 3; bx++) {
-          const col = cols[(bx + yi + side * 3) % cols.length];
-          const px  = side === 0 ? 6 + bx * 40 : W - 124 + bx * 40;
-          g.fillStyle(col, 0.85);
-          g.fillRect(px, sy - 28, 34, 28);
-          const r = Math.min(255, ((col >> 16) & 0xff) + 50);
-          const gn = Math.min(255, ((col >> 8) & 0xff) + 50);
-          const b  = Math.min(255, (col & 0xff) + 50);
-          g.fillStyle(Phaser.Display.Color.GetColor(r, gn, b), 0.5);
-          g.fillRect(px, sy - 28, 34, 7);
-          g.lineStyle(1, 0x000000, 0.25);
-          g.strokeRect(px, sy - 28, 34, 28);
-        }
-      });
-    });
-  }
-
-  _drawShelf(g, x, y, w, h) {
-    const rows = 3;
-    const rowH = h / rows;
-    g.fillStyle(C.shelf);
-    g.fillRect(x, y, w, h);
-    g.fillStyle(C.shelfEdge);
-    g.fillRect(x, y, 7, h);
-    g.fillRect(x + w - 7, y, 7, h);
-    for (let i = 0; i <= rows; i++) g.fillRect(x, y + rowH * i - 3, w, 7);
-    g.fillStyle(0x000000, 0.2);
-    g.fillRect(x + 7, y, 8, h);
-  }
-
-  _buildLights() {
-    const g = this.add.graphics();
-    [W * 0.25, W * 0.5, W * 0.75].forEach(lx => {
-      g.fillStyle(0x888899);
-      g.fillRect(lx - 28, 0, 56, 12);
-      g.fillStyle(0xffffcc);
-      g.fillRect(lx - 22, 7, 44, 5);
-      g.fillStyle(0xffffaa, 0.035);
-      g.fillTriangle(lx - 22, 12, lx + 22, 12, lx + 90, H * 0.56);
-      g.fillTriangle(lx - 22, 12, lx - 90, H * 0.56, lx + 22, 12);
-    });
-  }
-
-  _buildBelt() {
-    const beltY = this._beltY;
-    const beltH = this._beltH;
-    const g     = this.add.graphics();
-
-    // Shadow below belt
-    g.fillStyle(0x000000, 0.35);
-    g.fillRect(0, beltY + beltH / 2, W, 12);
-
-    // Belt body
-    g.fillStyle(C.beltBody);
-    g.fillRect(0, beltY - beltH / 2, W, beltH);
-
-    // Scrolling stripes (redrawn each frame in update)
-    this._beltSurface = this.add.graphics();
-
-    // Edge rails (drawn on top of surface)
-    g.fillStyle(C.beltEdge);
-    g.fillRect(0, beltY - beltH / 2,     W, 6);
-    g.fillRect(0, beltY + beltH / 2 - 6, W, 6);
-
-    // Rollers
-    [14, W - 14].forEach(rx => {
-      g.fillStyle(C.roller);
-      g.fillEllipse(rx, beltY, 26, beltH - 6);
-      g.fillStyle(0x666677);
-      g.fillEllipse(rx, beltY, 13, (beltH - 6) * 0.5);
-      g.fillStyle(0x999aaa);
-      g.fillEllipse(rx, beltY, 5, 5);
-    });
-
-    // Floor supports
-    [40, W - 40].forEach(sx => {
-      g.fillStyle(0x2a2a38);
-      g.fillRect(sx - 5, beltY + beltH / 2, 10, 36);
-      g.fillRect(sx - 12, beltY + beltH / 2 + 30, 24, 7);
-    });
-  }
-
-  _buildBox() {
-    // Box sits ON the belt surface
-    const beltSurface    = this._beltY - this._beltH / 2 + 6;
-    this._boxCenterY     = beltSurface - BOX_H / 2 + 40;
-
-    this.boxContainer = this.add.container(-BOX_W, this._boxCenterY);
-
-    const g = this.add.graphics();
-
-    // Drop shadow on belt
-    g.fillStyle(0x000000, 0.28);
-    g.fillEllipse(BOX_DEPTH / 2, BOX_H / 2 + 5, BOX_W + BOX_DEPTH, 12);
-
-    // Side face (right)
-    g.fillStyle(C.boxSide);
-    g.fillPoints([
-      { x:  BOX_W / 2,             y: -BOX_H / 2 },
-      { x:  BOX_W / 2 + BOX_DEPTH, y: -BOX_H / 2 - BOX_DEPTH * 0.6 },
-      { x:  BOX_W / 2 + BOX_DEPTH, y:  BOX_H / 2 - BOX_DEPTH * 0.6 },
-      { x:  BOX_W / 2,             y:  BOX_H / 2 },
-    ], true);
-
-    // Top face
-    g.fillStyle(C.boxTop);
-    g.fillPoints([
-      { x: -BOX_W / 2,             y: -BOX_H / 2 },
-      { x:  BOX_W / 2,             y: -BOX_H / 2 },
-      { x:  BOX_W / 2 + BOX_DEPTH, y: -BOX_H / 2 - BOX_DEPTH * 0.6 },
-      { x: -BOX_W / 2 + BOX_DEPTH, y: -BOX_H / 2 - BOX_DEPTH * 0.6 },
-    ], true);
-
-    // Front face
-    g.fillStyle(C.boxFront);
-    g.fillRect(-BOX_W / 2, -BOX_H / 2, BOX_W, BOX_H);
-
-    // Center crease
-    g.lineStyle(1, C.boxStroke, 0.2);
-    g.lineBetween(0, -BOX_H / 2, 0, BOX_H / 2);
-
-    // Tape strip
-    g.fillStyle(0xffe0a0, 0.5);
-    g.fillRect(-BOX_W / 2, -4, BOX_W, 8);
-
-    // Front outline
-    g.lineStyle(2, C.boxStroke, 0.8);
-    g.strokeRect(-BOX_W / 2, -BOX_H / 2, BOX_W, BOX_H);
-
-    // Open flaps
-    g.fillStyle(C.boxTop);
-    g.fillPoints([
-      { x: -BOX_W / 2,     y: -BOX_H / 2 },
-      { x: 0,              y: -BOX_H / 2 },
-      { x: -4,             y: -BOX_H / 2 - 26 },
-      { x: -BOX_W / 2 + 6, y: -BOX_H / 2 - 34 },
-    ], true);
-    g.fillPoints([
-      { x:  0,             y: -BOX_H / 2 },
-      { x:  BOX_W / 2,    y: -BOX_H / 2 },
-      { x:  BOX_W / 2 - 6, y: -BOX_H / 2 - 34 },
-      { x:  4,             y: -BOX_H / 2 - 26 },
-    ], true);
-    g.lineStyle(1, C.boxStroke, 0.35);
-    g.lineBetween(0, -BOX_H / 2, -4, -BOX_H / 2 - 26);
-    g.lineBetween(0, -BOX_H / 2,  4, -BOX_H / 2 - 26);
-
-    this.boxContainer.add(g);
-
-    // Label white bg
-    const labelBg = this.add.rectangle(0, BOX_H / 4, 84, 36, C.labelBg)
-      .setStrokeStyle(1, 0xaaa090);
-    this.boxContainer.add(labelBg);
-
-    // Label text
-    this.boxLabel = this.add.text(0, BOX_H / 4, '', {
-      fontSize: '9px', color: '#222222', fontFamily: 'monospace',
-      align: 'center', wordWrap: { width: 76 },
-    }).setOrigin(0.5);
-    this.boxContainer.add(this.boxLabel);
-
-    // Packed items text inside box
-    this.packedText = this.add.text(0, -BOX_H / 4 + 4, '', {
-      fontSize: '8px', color: '#ffe0b0', fontFamily: 'monospace',
-      align: 'center', wordWrap: { width: 104 },
-    }).setOrigin(0.5);
-    this.boxContainer.add(this.packedText);
-  }
-
-  _buildWorker() {
-    // Draw worker at (0,0) so the container can be scaled and positioned freely
-    const g = this.add.graphics();
-
-    g.fillStyle(0x000000, 0.18);
-    g.fillEllipse(0, 56, 46, 10);
-
-    g.fillStyle(C.workerBoots);
-    g.fillRoundedRect(-18, 38, 15, 18, 3);
-    g.fillRoundedRect(3,   38, 15, 18, 3);
-    g.fillRect(-22, 50, 19, 6);
-    g.fillRect(3,   50, 19, 6);
-
-    g.fillStyle(C.workerPants);
-    g.fillRoundedRect(-16, 14, 13, 26, 3);
-    g.fillRoundedRect(3,   14, 13, 26, 3);
-
-    g.fillStyle(C.workerVest);
-    g.fillRoundedRect(-18, -18, 36, 34, 5);
-    g.fillStyle(0xffcc44, 0.55);
-    g.fillRect(-4, -16, 8, 30);
-    g.fillRect(-18, -2, 36, 6);
-
-    // Left arm (stays in main graphics)
-    g.fillStyle(C.workerVest);
-    g.fillRoundedRect(-32, -16, 14, 24, 4);
-    g.fillStyle(0x334422);
-    g.fillCircle(-25, 10, 7);
-
-    g.fillStyle(C.workerSkin);
-    g.fillRect(-6, -22, 12, 7);
-    g.fillRoundedRect(-13, -48, 26, 28, 7);
-
-    g.fillStyle(C.workerHelmet);
-    g.fillRoundedRect(-15, -52, 30, 18, { tl: 9, tr: 9, bl: 0, br: 0 });
-    g.fillStyle(0xff8822);
-    g.fillRect(-17, -36, 34, 4);
-
-    g.fillStyle(0x222222);
-    g.fillCircle(-4, -33, 2);
-    g.fillCircle(4,  -33, 2);
-    g.fillStyle(0xcc6655);
-    g.fillRect(-4, -26, 8, 3);
-
-    g.fillStyle(0xeeeedd);
-    g.fillRoundedRect(-46, -4, 18, 24, 2);
-    g.lineStyle(1, 0x999988, 0.8);
-    g.strokeRoundedRect(-46, -4, 18, 24, 2);
-    g.fillStyle(0x666655);
-    [0, 4, 8].forEach(dy => g.fillRect(-43, 1 + dy, 12, 1));
-    g.fillStyle(0x888877);
-    g.fillRect(-39, -8, 6, 5);
-
-    // Right arm — separate so it can be animated independently
-    this.workerArm = this.add.graphics();
-    this.workerArm.fillStyle(C.workerVest);
-    this.workerArm.fillRoundedRect(18, -16, 14, 24, 4);
-    this.workerArm.fillStyle(0x334422);
-    this.workerArm.fillCircle(25, 10, 7);
-
-    // Move container above belt top so arms are fully visible; belt hides lower body
-    const beltTop = this._beltY - this._beltH / 2;
-    this.workerContainer = this.add.container(-BOX_W, beltTop - 30);
-    this.workerContainer.add(g);
-    this.workerContainer.add(this.workerArm);
-    this.workerContainer.setScale(2.5);
-  }
-
-  // ─── UI ──────────────────────────────────────────────────────────────
-
-  _buildUI() {
-    const topH = 112;
-
-    // Top panel
-    const tg = this.add.graphics();
-    tg.fillStyle(C.panelBg, 0.93);
-    tg.fillRoundedRect(0, 0, W, topH, { tl: 0, tr: 0, bl: 16, br: 16 });
-    tg.lineStyle(1.5, C.panelBorder);
-    tg.strokeRoundedRect(0, 0, W, topH, { tl: 0, tr: 0, bl: 16, br: 16 });
-    tg.fillStyle(C.accent);
-    tg.fillRect(0, 0, W, 3);
-
-    this.orderText = this.add.text(16, 14, '', {
-      fontSize: '17px', color: '#e8e8ff', fontFamily: 'monospace', fontStyle: 'bold',
-    });
-
-    this.itemListText = this.add.text(W / 2, 52, '', {
-      fontSize: '15px', color: '#aaaacc', fontFamily: 'monospace', align: 'center',
-    }).setOrigin(0.5);
-
-    this.itemsTitle = this.add.text(W / 2, 88, 'TYPE EACH ITEM TO PACK IT', {
-      fontSize: '13px', color: '#9090b8', fontFamily: 'monospace',
-    }).setOrigin(0.5);
-
-    this.scoreText = this.add.text(W - 14, 14, 'Score: 0', {
-      fontSize: '15px', color: '#ffdd57', fontFamily: 'monospace', fontStyle: 'bold',
-    }).setOrigin(1, 0);
-
-    // Lives (hearts, right side of panel)
-    this._livesContainer = this.add.container(W - 16, 66);
-    this._buildLivesIcons();
-
-    // Timer bar (full width, below top panel)
-    this.add.rectangle(0, topH + 4, W, 8, 0x111122).setOrigin(0, 0.5);
-    this.timerBar = this.add.rectangle(0, topH + 4, W, 8, 0x00cc44).setOrigin(0, 0.5);
-
-    // Bottom typing panel
-    const botY = Math.round(H * 0.78);
-    const bg = this.add.graphics();
-    bg.fillStyle(C.panelBg, 0.96);
-    bg.fillRoundedRect(0, botY, W, H - botY, { tl: 22, tr: 22, bl: 0, br: 0 });
-    bg.lineStyle(1.5, C.panelBorder);
-    bg.strokeRoundedRect(0, botY, W, H - botY, { tl: 22, tr: 22, bl: 0, br: 0 });
-
-    const bubY = botY + 40;
-    this.wordBubble = this.add.graphics();
-    this._drawWordBubble(bubY, C.accent);
-
-    this.wordText = this.add.text(W / 2, bubY, '', {
-      fontSize: '34px', color: '#ffffff', fontFamily: 'monospace', fontStyle: 'bold',
-    }).setOrigin(0.5);
-
-    this.typedDisplay = this.add.text(W / 2, botY + 92, '', {
-      fontSize: '26px', color: '#ffdd57', fontFamily: 'monospace',
-    }).setOrigin(0.5);
-
-    this.cursor = this.add.text(0, botY + 92, '|', {
-      fontSize: '26px', color: '#ffdd57', fontFamily: 'monospace',
-    }).setOrigin(0, 0.5);
-    this.tweens.add({ targets: this.cursor, alpha: 0, duration: 520, yoyo: true, repeat: -1 });
-
-    this.add.text(W / 2, botY + 124, 'type word  ·  press Enter', {
-      fontSize: '13px', color: '#3a3a52', fontFamily: 'monospace',
-    }).setOrigin(0.5);
-
-    this.feedbackText = this.add.text(W / 2, botY - 24, '', {
-      fontSize: '20px', color: '#00ff88', fontFamily: 'monospace', fontStyle: 'bold',
-    }).setOrigin(0.5).setAlpha(0);
-
-    // Items progress bar (just below timer bar)
-    this.add.rectangle(0, topH + 14, W, 5, 0x1a1a28).setOrigin(0, 0.5);
-    this.progressBar = this.add.rectangle(0, topH + 14, 0, 5, C.accent).setOrigin(0, 0.5);
-
-    // Pause button (top-left corner)
-    this._buildPauseButton();
-  }
-
-  _buildPauseButton() {
-    const size = 40;
-    const bx = 10;  // x position
-    const by = 46;  // y position — below order text
-
-    const btnBg = this.add.graphics();
-    btnBg.fillStyle(C.panelBg, 0.9);
-    btnBg.fillRoundedRect(bx, by, size, size, 8);
-    btnBg.lineStyle(1.5, C.panelBorder);
-    btnBg.strokeRoundedRect(bx, by, size, size, 8);
-
-    // Pause icon (two vertical bars)
-    const icon = this.add.graphics();
-    icon.fillStyle(0xaaaacc);
-    icon.fillRect(bx + 10, by + 9, 5, 18);
-    icon.fillRect(bx + 21, by + 9, 5, 18);
-
-    // Invisible hit area
-    const hitZone = this.add.rectangle(bx + size / 2, by + size / 2, size, size)
-      .setInteractive({ useHandCursor: true });
-
-    hitZone.on('pointerdown', () => this._togglePause());
-    hitZone.on('pointerover', () => { btnBg.clear(); btnBg.fillStyle(C.accent, 0.7); btnBg.fillRoundedRect(bx, by, size, size, 8); });
-    hitZone.on('pointerout',  () => { btnBg.clear(); btnBg.fillStyle(C.panelBg, 0.9); btnBg.fillRoundedRect(bx, by, size, size, 8); btnBg.lineStyle(1.5, C.panelBorder); btnBg.strokeRoundedRect(bx, by, size, size, 8); });
-
-    this._pauseIcon = icon;
-    this._pauseBtnBg = btnBg;
-    this._pauseBx = bx;
-    this._pauseBy = by;
-    this._pauseSize = size;
-
-    // Pause overlay (hidden by default)
-    this._pauseOverlay = this.add.graphics();
-    this._pauseOverlay.fillStyle(0x000000, 0.7);
-    this._pauseOverlay.fillRect(0, 0, W, H);
-    this._pauseOverlay.setVisible(false);
-
-    this._pauseLabel = this.add.text(W / 2, H / 2 - 40, 'PAUSED', {
-      fontSize: '36px', color: '#ffffff', fontFamily: 'monospace', fontStyle: 'bold',
-    }).setOrigin(0.5).setVisible(false);
-
-    this._resumeBtn = this.add.text(W / 2, H / 2 + 20, '▶  RESUME', {
-      fontSize: '24px', color: '#6c63ff', fontFamily: 'monospace', fontStyle: 'bold',
-    }).setOrigin(0.5).setVisible(false).setInteractive({ useHandCursor: true });
-
-    this._resumeBtn.on('pointerdown', () => this._togglePause());
-    this._resumeBtn.on('pointerover', () => this._resumeBtn.setColor('#ffffff'));
-    this._resumeBtn.on('pointerout',  () => this._resumeBtn.setColor('#6c63ff'));
-  }
-
-  _togglePause() {
-    this._paused = !this._paused;
-    const bx = this._pauseBx;
-    const by = this._pauseBy;
-
-    this._pauseOverlay.setVisible(this._paused);
-    this._pauseLabel.setVisible(this._paused);
-    this._resumeBtn.setVisible(this._paused);
-
-    // Swap icon: pause bars ↔ play triangle
-    this._pauseIcon.clear();
-    this._pauseIcon.fillStyle(0xaaaacc);
-    if (this._paused) {
-      this._pauseIcon.fillTriangle(
-        bx + 11, by + 9,
-        bx + 11, by + 27,
-        bx + 27, by + 18
-      );
+  _updateArmAnim(deltaMs) {
+    if (!this._armAnim) return;
+    const a = this._armAnim;
+    a.t += deltaMs;
+
+    if (a.phase === 0) {
+      // Wind up (100ms): pivot rotates forward (positive X)
+      this._armPivot.rotation.x = lerp(0, 0.5, clamp(a.t / 100, 0, 1));
+      if (a.t >= 100) { a.phase = 1; a.t = 0; }
+    } else if (a.phase === 1) {
+      // Throw (120ms): pivot swings back-up (negative X)
+      this._armPivot.rotation.x = lerp(0.5, -1.1, clamp(a.t / 120, 0, 1));
+      if (a.t >= 120) { a.phase = 2; a.t = 0; }
     } else {
-      this._pauseIcon.fillRect(bx + 10, by + 9, 5, 18);
-      this._pauseIcon.fillRect(bx + 21, by + 9, 5, 18);
+      // Settle (250ms): return to 0
+      this._armPivot.rotation.x = lerp(-1.1, 0, clamp(a.t / 250, 0, 1));
+      if (a.t >= 250) { this._armAnim = null; this._armPivot.rotation.x = 0; }
     }
   }
 
-  _buildLivesIcons() {
-    this._livesContainer.removeAll(true);
-    for (let i = 0; i < INITIAL_LIVES; i++) {
-      const g      = this.add.graphics();
-      const ix     = -(i * 26);
-      const active = i < this.lives;
-      g.fillStyle(active ? C.lifeActive : C.lifeLost);
-      // Heart: two circles + triangle
-      g.fillCircle(ix - 4, -1, 6);
-      g.fillCircle(ix + 4, -1, 6);
-      g.fillTriangle(ix - 10, 2, ix + 10, 2, ix, 14);
-      if (active) {
-        // Shine on heart
-        g.fillStyle(0xffffff, 0.3);
-        g.fillCircle(ix - 2, -4, 3);
-      }
-      this._livesContainer.add(g);
+  _updateThrownItem(deltaMs) {
+    if (!this._thrownItem) return;
+    const ti = this._thrownItem;
+    ti.t += deltaMs;
+    const frac = clamp(ti.t / ti.dur, 0, 1);
+
+    ti.mesh.position.x = lerp(ti.sx, ti.ex, frac);
+    ti.mesh.position.z = lerp(ti.sz, ti.ez, frac);
+    ti.mesh.position.y = lerp(ti.sy, ti.ey, frac) + 1.8 * 4 * frac * (1 - frac);
+    ti.mesh.rotation.y += 0.12;
+    ti.mesh.rotation.x += 0.08;
+
+    if (frac >= 1) {
+      ti.mesh.dispose();
+      this._thrownItem = null;
     }
   }
 
-  _drawWordBubble(y, color) {
-    this.wordBubble.clear();
-    this.wordBubble.fillStyle(color, 0.14);
-    this.wordBubble.fillRoundedRect(W / 2 - 148, y - 34, 296, 68, 14);
-    this.wordBubble.lineStyle(2, color, 0.85);
-    this.wordBubble.strokeRoundedRect(W / 2 - 148, y - 34, 296, 68, 14);
-  }
-
-  // ─── Order logic ─────────────────────────────────────────────────────
+  // ─── Order logic ───────────────────────────────────────────────────────────
 
   _loadOrder() {
-    if (this.orderIndex >= ORDERS.length) {
-      this._showVictory();
-      return;
-    }
+    if (this.orderIndex >= ORDERS.length) { this._showVictory(); return; }
 
     this.currentOrder    = ORDERS[this.orderIndex];
     this.remainingItems  = [...this.currentOrder.items];
@@ -596,23 +867,18 @@ export class GameScene extends Phaser.Scene {
     this.labelFieldIndex = 0;
     this.typedText       = '';
     this._timerExpired   = false;
+    this._labelText      = '';
+    this._updateLabelTex('');
+    this._boxMesh.position.x = BOX_START_X;
+    this._workerRoot.position.x = BOX_START_X - 1.2;
+    this._timerFill.width = '100%';
 
-    this.boxLabel.setText('');
-    this.packedText.setText('');
-
-    // Place box partially on screen; calculate speed so it exits at timeLimit
-    const startX       = BOX_W / 2 + 20;  // starts with box fully visible at left
-    const endX         = W + BOX_W;
     const timeLimit    = getTimeLimit(this.currentOrder);
-    const travelDist   = endX - startX;
-    this._boxSpeed     = travelDist / timeLimit;
-    this.boxContainer.x = startX;
-    this.workerContainer.x = startX;
-    this.timerBar.width = W;
+    this._boxSpeed     = BOX_TRAVEL / timeLimit;
     this._orderActive  = true;
 
-    this.orderText.setText(`Order #${this.orderIndex + 1}  ·  ${this.currentOrder.customer}`);
-    this.itemsTitle.setText('TYPE EACH ITEM TO PACK IT');
+    this._orderText.text = `Order #${this.orderIndex + 1}  ·  ${this.currentOrder.customer}`;
+    this._itemsTitle.text = 'TYPE EACH ITEM TO PACK IT';
     this._updateItemList();
     this._updateProgress();
     this._nextTarget();
@@ -620,54 +886,44 @@ export class GameScene extends Phaser.Scene {
 
   _nextTarget() {
     this.typedText = '';
-    this.typedDisplay.setText('');
-    this._updateCursor();
-
-    const bubY = Math.round(H * 0.78) + 38;
+    this._typedDisplay.text = '';
 
     if (this.phase === PHASE.ITEMS) {
       if (this.remainingItems.length === 0) {
         this.phase = PHASE.LABEL;
         this.labelFieldIndex = 0;
-        this.itemsTitle.setText('BOX SEALED — TYPE SHIPPING LABEL');
+        this._itemsTitle.text = 'BOX SEALED — TYPE SHIPPING LABEL';
         this._nextTarget();
         return;
       }
       this.currentTarget = this.remainingItems[0];
-      this.wordText.setText(this.currentTarget);
-      this._drawWordBubble(bubY, C.accent);
-
+      this._wordText.text = this.currentTarget;
+      this._wordBubble.color = '#6c63ff';
     } else if (this.phase === PHASE.LABEL) {
       const field = LABEL_FIELDS[this.labelFieldIndex];
-      if (!field) {
-        this._completeOrder();
-        return;
-      }
-      this.currentTarget = this.currentOrder[field];
-      this.wordText.setText(this.currentTarget);
-      this._drawWordBubble(bubY, C.accentGreen);
+      if (!field) { this._completeOrder(); return; }
+      this.currentTarget  = this.currentOrder[field];
+      this._wordText.text = this.currentTarget;
+      this._wordBubble.color = '#2e7d32';
     }
   }
 
   _updateItemList() {
-    this.itemListText.setText(
-      this.remainingItems.length > 0
-        ? this.remainingItems.join('  ·  ')
-        : `All ${this.currentOrder.items.length} items packed!`
-    );
+    this._itemListText.text = this.remainingItems.length > 0
+      ? this.remainingItems.join('  ·  ')
+      : `All ${this.currentOrder.items.length} items packed!`;
   }
 
   _updateProgress() {
     if (!this.currentOrder) return;
     const pct = this.packedItems.length / this.currentOrder.items.length;
-    this.tweens.add({ targets: this.progressBar, width: W * pct, duration: 280, ease: 'Quad.Out' });
+    this._progressFill.width = (pct * 100).toFixed(1) + '%';
   }
 
   _onCorrectWord() {
     if (this.phase === PHASE.ITEMS) {
       const item = this.remainingItems.shift();
       this.packedItems.push(item);
-      this.packedText.setText(this.packedItems.join(' · '));
       this._animateItemPack();
       this._flash(`+10  "${item}" packed!`, '#00ff88');
       this.score += 10;
@@ -678,259 +934,204 @@ export class GameScene extends Phaser.Scene {
       const field = LABEL_FIELDS[this.labelFieldIndex];
       this._flash(`+20  ${field.toUpperCase()} confirmed!`, '#ffdd57');
       this.score += 20;
-      this._spawnParticles(this.boxContainer.x, this._boxCenterY);
-      const cur = this.boxLabel.text;
-      this.boxLabel.setText(cur ? `${cur}\n${this.currentOrder[field]}` : this.currentOrder[field]);
+      this._labelText = this._labelText
+        ? this._labelText + '\n' + this.currentOrder[field]
+        : this.currentOrder[field];
+      this._updateLabelTex(this._labelText);
       this.labelFieldIndex++;
     }
 
-    this.scoreText.setText(`Score: ${this.score}`);
+    this._scoreText.text = `Score: ${this.score}`;
     this._nextTarget();
   }
 
   _completeOrder() {
     this.phase = PHASE.COMPLETE;
     this._orderActive = false;
-    this.wordText.setText('');
-    this._drawWordBubble(Math.round(H * 0.78) + 38, C.panelBg);
-    this._flash('ORDER COMPLETE!', '#00aaff');
-    this._spawnBurst(this.boxContainer.x, this._boxCenterY);
+    this._wordText.text = '';
 
-    // Box accelerates off to the right (shipped!)
-    this.tweens.add({
-      targets: this.boxContainer,
-      x: W + BOX_W + 60,
-      duration: 550,
-      ease: 'Quad.In',
-      onComplete: () => {
-        this.time.delayedCall(600, () => {
-          this.orderIndex++;
-          this._loadOrder();
-        });
-      },
+    // Animate box accelerating off the right
+    this._boxExitAnim = { speed: this._boxSpeed * 3.5 };
+
+    // Delay then load next order
+    setTimeout(() => {
+      if (this._boxMesh.position.x < BOX_END_X + 3) return; // still animating
+    }, 100);
+
+    // We'll track it in _update and load next after it exits
+    // Use a one-shot observable instead of setTimeout for accuracy:
+    const observer = this.scene.onBeforeRenderObservable.add(() => {
+      if (this._boxMesh.position.x > BOX_END_X + 3) {
+        this.scene.onBeforeRenderObservable.remove(observer);
+        this._boxExitAnim = null;
+        setTimeout(() => { this.orderIndex++; this._loadOrder(); }, 600);
+      }
     });
   }
 
   _onTimerExpired() {
     if (this.phase === PHASE.COMPLETE) return;
     this._orderActive = false;
-    this.phase = PHASE.COMPLETE; // freeze input
-
+    this.phase = PHASE.COMPLETE;
     this.lives--;
-    this._buildLivesIcons();
+    this._updateLives();
 
     if (this.lives <= 0) {
-      this.time.delayedCall(400, () => this._showGameOver());
+      setTimeout(() => this._showGameOver(), 500);
       return;
     }
 
-    this.wordText.setText('');
-    this._drawWordBubble(Math.round(H * 0.78) + 38, C.panelBg);
-    this.cameras.main.shake(350, 0.016);
+    this._wordText.text = '';
     this._flash(`BOX MISSED!  ${this.lives} ${this.lives === 1 ? 'life' : 'lives'} left`, '#ff4444');
+    // Brief camera shake
+    const origTarget = this._camera.target.clone();
+    let shakeT = 0;
+    const shakeObs = this.scene.onBeforeRenderObservable.add(() => {
+      shakeT += this.engine.getDeltaTime();
+      if (shakeT < 350) {
+        this._camera.target.x = origTarget.x + (Math.random() - 0.5) * 0.12;
+        this._camera.target.y = origTarget.y + (Math.random() - 0.5) * 0.06;
+      } else {
+        this._camera.target.copyFrom(origTarget);
+        this.scene.onBeforeRenderObservable.remove(shakeObs);
+      }
+    });
 
-    // Retry same order
-    this.time.delayedCall(2000, () => this._loadOrder());
+    setTimeout(() => this._loadOrder(), 2000);
   }
 
-  // ─── End screens ─────────────────────────────────────────────────────
+  _animateItemPack() {
+    // Arm throw
+    this._armAnim = { phase: 0, t: 0 };
+
+    // Thrown item (small box)
+    const colors = [
+      new Color3(1, 0.4, 0.27), new Color3(0.27, 0.67, 1),
+      new Color3(0.27, 1, 0.53), new Color3(1, 0.8, 0.27),
+      new Color3(0.8, 0.27, 1), new Color3(1, 0.27, 0.67),
+    ];
+    const col = colors[this.packedItems.length % colors.length];
+    const itemMesh = MeshBuilder.CreateBox('thrown', { width: 0.25, height: 0.2, depth: 0.2 }, this.scene);
+    itemMesh.material = mkMat('thrownMat', col, this.scene);
+
+    const sx = this._workerRoot.position.x + 0.6;
+    const sy = 1.3;
+    const sz = this._workerRoot.position.z;
+    const ex = this._boxMesh.position.x;
+    const ey = BOX_Y + BOX_SIZE * 0.2;
+    const ez = BELT_CZ;
+
+    itemMesh.position.set(sx, sy, sz);
+    this._thrownItem = { mesh: itemMesh, sx, sy, sz, ex, ey, ez, t: 0, dur: 400 };
+  }
+
+  // ─── End screens ───────────────────────────────────────────────────────────
 
   _showGameOver() {
     this._orderActive = false;
-    this.wordText.setText('');
-    this.itemsTitle.setText('');
-    this.orderText.setText('');
-    this.itemListText.setText('');
-    this.typedDisplay.setText('');
-    this.cursor.setVisible(false);
-    this.timerBar.width = 0;
-    this.cameras.main.shake(450, 0.02);
-
-    const o = this.add.graphics();
-    o.fillStyle(0x000000, 0.82);
-    o.fillRect(0, 0, W, H);
-
-    this.add.text(W / 2, H / 2 - 120, 'GAME OVER', {
-      fontSize: '44px', color: '#ff4444', fontFamily: 'monospace', fontStyle: 'bold',
-    }).setOrigin(0.5);
-
-    this.add.text(W / 2, H / 2 - 20, `${this.score}`, {
-      fontSize: '80px', color: '#ffdd57', fontFamily: 'monospace', fontStyle: 'bold',
-    }).setOrigin(0.5);
-
-    this.add.text(W / 2, H / 2 + 56, 'POINTS', {
-      fontSize: '22px', color: '#888899', fontFamily: 'monospace',
-    }).setOrigin(0.5);
-
-    this._makeRestartButton(H / 2 + 120, 'TRY AGAIN');
+    this._clearPlayUI();
+    this._showEndScreen('GAME OVER', '#ff4444');
+    this._makeRestartButton('TRY AGAIN');
   }
 
   _showVictory() {
     this._orderActive = false;
-    this.wordText.setText('');
-    this.itemsTitle.setText('');
-    this.orderText.setText('');
-    this.itemListText.setText('');
-    this.typedDisplay.setText('');
-    this.cursor.setVisible(false);
-    this.timerBar.width = 0;
-
-    const o = this.add.graphics();
-    o.fillStyle(0x000000, 0.78);
-    o.fillRect(0, 0, W, H);
-
-    this.add.text(W / 2, H / 2 - 120, 'SHIFT COMPLETE!', {
-      fontSize: '32px', color: '#00ff88', fontFamily: 'monospace', fontStyle: 'bold',
-    }).setOrigin(0.5);
-
-    this.add.text(W / 2, H / 2 - 20, `${this.score}`, {
-      fontSize: '80px', color: '#ffdd57', fontFamily: 'monospace', fontStyle: 'bold',
-    }).setOrigin(0.5);
-
-    this.add.text(W / 2, H / 2 + 56, 'POINTS', {
-      fontSize: '22px', color: '#888899', fontFamily: 'monospace',
-    }).setOrigin(0.5);
-
-    this._makeRestartButton(H / 2 + 120, 'PLAY AGAIN');
-    this._spawnBurst(W / 2, H / 2 - 20);
+    this._clearPlayUI();
+    this._showEndScreen('SHIFT COMPLETE!', '#00ff88');
+    this._makeRestartButton('PLAY AGAIN');
   }
 
-  _makeRestartButton(y, label) {
-    const g = this.add.graphics();
-    g.fillStyle(C.accent);
-    g.fillRoundedRect(W / 2 - 110, y - 22, 220, 50, 12);
-
-    this.add.text(W / 2, y + 3, label, {
-      fontSize: '22px', color: '#ffffff', fontFamily: 'monospace', fontStyle: 'bold',
-    }).setOrigin(0.5).setInteractive().on('pointerdown', () => this.scene.restart());
+  _clearPlayUI() {
+    this._wordText.text      = '';
+    this._typedDisplay.text  = '';
+    this._itemListText.text  = '';
+    this._itemsTitle.text    = '';
+    this._orderText.text     = '';
+    this._cursorText.isVisible = false;
   }
 
-  // ─── FX ──────────────────────────────────────────────────────────────
+  _showEndScreen(title, color) {
+    const overlay = new Rectangle('endOverlay');
+    overlay.width      = '100%';
+    overlay.height     = '100%';
+    overlay.background = 'rgba(0,0,0,0.82)';
+    overlay.thickness  = 0;
+    this._gui.addControl(overlay);
 
-  _animateItemPack() {
-    const itemColors = [0xff6644, 0x44aaff, 0x44ff88, 0xffcc44, 0xcc44ff, 0xff44aa];
-    const color = itemColors[this.packedItems.length % itemColors.length];
+    const titleText = this._makeText('endTitle', title, '44px', color, 'bold');
+    titleText.top  = '-120px';
+    titleText.verticalAlignment   = Control.VERTICAL_ALIGNMENT_CENTER;
+    titleText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    overlay.addControl(titleText);
 
-    // Throw animation: wind-up (arm drops back) → flick up (toss) → settle
-    this.tweens.killTweensOf(this.workerArm);
-    this.workerArm.y = 0;
-    this.tweens.add({
-      targets: this.workerArm,
-      y: 12,               // pull back / wind-up
-      duration: 100,
-      ease: 'Quad.Out',
-      onComplete: () => {
-        this.tweens.add({
-          targets: this.workerArm,
-          y: -24,          // flick upward — releases the item
-          duration: 120,
-          ease: 'Quad.Out',
-          onComplete: () => {
-            this.tweens.add({
-              targets: this.workerArm,
-              y: 0,        // settle back to rest
-              duration: 200,
-              ease: 'Bounce.Out',
-            });
-          },
-        });
-      },
-    });
+    const scoreNum = this._makeText('endScore', `${this.score}`, '80px', '#ffdd57', 'bold');
+    scoreNum.top  = '-20px';
+    scoreNum.verticalAlignment   = Control.VERTICAL_ALIGNMENT_CENTER;
+    scoreNum.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    overlay.addControl(scoreNum);
 
-    // Small item box arcs from worker's hand over the belt into the shipping box
-    const scale = this.workerContainer.scaleX;
-    const startX = this.workerContainer.x + 25 * scale;
-    const startY = this.workerContainer.y;           // belt top (hand emerges here)
-    const endX   = this.boxContainer.x;
-    const endY   = this.boxContainer.y - BOX_H / 4; // inside box, upper area
-    const peakY  = Math.min(startY, endY) - 44;     // arc apex above both
+    const pts = this._makeText('pts', 'POINTS', '22px', '#888899');
+    pts.top  = '60px';
+    pts.verticalAlignment   = Control.VERTICAL_ALIGNMENT_CENTER;
+    pts.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    overlay.addControl(pts);
 
-    const itemBox = this.add.rectangle(startX, startY, 16, 12, color)
-      .setStrokeStyle(1, 0x000000, 0.35)
-      .setRotation(Phaser.Math.DegToRad(Phaser.Math.Between(-20, 20)));
+    this._endOverlay = overlay;
+  }
 
-    // Tween x linearly, y as two-phase arc (up then down)
-    this.tweens.add({
-      targets: itemBox,
-      x: endX,
-      duration: 380,
-      ease: 'Linear',
-    });
-    this.tweens.add({
-      targets: itemBox,
-      y: peakY,
-      duration: 190,
-      ease: 'Quad.Out',
-      onComplete: () => {
-        this.tweens.add({
-          targets: itemBox,
-          y: endY,
-          scaleX: 0.4,
-          scaleY: 0.4,
-          alpha: 0.6,
-          duration: 190,
-          ease: 'Quad.In',
-          onComplete: () => {
-            this._spawnParticles(endX, endY);
-            itemBox.destroy();
-          },
-        });
-      },
+  _makeRestartButton(label) {
+    const btn = new Rectangle('restartBtn');
+    btn.width        = '220px';
+    btn.height       = '54px';
+    btn.top          = '130px';
+    btn.background   = '#6c63ff';
+    btn.thickness    = 0;
+    btn.cornerRadius = 12;
+    btn.verticalAlignment   = Control.VERTICAL_ALIGNMENT_CENTER;
+    btn.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    btn.isPointerBlocker = true;
+    this._endOverlay.addControl(btn);
+
+    const btnLabel = this._makeText('restartLabel', label, '22px', '#ffffff', 'bold');
+    btnLabel.verticalAlignment   = Control.VERTICAL_ALIGNMENT_CENTER;
+    btnLabel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    btn.addControl(btnLabel);
+
+    btn.onPointerClickObservable.add(() => {
+      this._gui.dispose();
+      this.scene.dispose();
+      new GameScene(this.engine);
     });
   }
 
-  _spawnParticles(x, y) {
-    for (let i = 0; i < 10; i++) {
-      const dot = this.add.circle(x, y, Phaser.Math.Between(3, 7),
-        Phaser.Display.Color.HSLToColor(Math.random(), 0.8, 0.6).color);
-      this.tweens.add({
-        targets: dot,
-        x: x + Phaser.Math.Between(-90, 90),
-        y: y + Phaser.Math.Between(-70, 30),
-        alpha: 0, scaleX: 0, scaleY: 0,
-        duration: Phaser.Math.Between(400, 700),
-        ease: 'Power2',
-        onComplete: () => dot.destroy(),
-      });
-    }
-  }
-
-  _spawnBurst(x, y) {
-    for (let i = 0; i < 32; i++) {
-      const angle = (i / 32) * Math.PI * 2;
-      const dist  = Phaser.Math.Between(60, 200);
-      const dot   = this.add.circle(x, y, Phaser.Math.Between(4, 11),
-        Phaser.Display.Color.HSLToColor(i / 32, 0.9, 0.65).color);
-      this.tweens.add({
-        targets: dot,
-        x: x + Math.cos(angle) * dist,
-        y: y + Math.sin(angle) * dist,
-        alpha: 0, scaleX: 0.2, scaleY: 0.2,
-        duration: Phaser.Math.Between(500, 950),
-        ease: 'Power3',
-        onComplete: () => dot.destroy(),
-      });
-    }
-  }
+  // ─── FX ────────────────────────────────────────────────────────────────────
 
   _flash(msg, color = '#00ff88') {
-    this.feedbackText.setText(msg).setColor(color).setAlpha(1).setScale(1.08);
-    this.tweens.add({ targets: this.feedbackText, alpha: 0, scaleX: 1, scaleY: 1, duration: 1500, ease: 'Power2' });
+    this._feedbackText.text    = msg;
+    this._feedbackText.color   = color;
+    this._feedbackText.alpha   = 1;
+    this._feedbackTimer = 1500;
   }
 
-  // ─── Input ───────────────────────────────────────────────────────────
+  // ─── Input ─────────────────────────────────────────────────────────────────
 
   _setupInput() {
-    this.input.keyboard.on('keydown', (event) => {
+    this._keyHandler = (e) => {
       if (this._paused || this.phase === PHASE.COMPLETE) return;
-      if (event.key === 'Backspace') {
+      if (e.key === 'Backspace') {
         this.typedText = this.typedText.slice(0, -1);
-      } else if (event.key === 'Enter') {
+      } else if (e.key === 'Enter') {
         this._checkWord();
-      } else if (event.key.length === 1) {
-        this.typedText += event.key;
+      } else if (e.key.length === 1) {
+        this.typedText += e.key;
       }
       this._updateTypedDisplay();
+    };
+    window.addEventListener('keydown', this._keyHandler);
+
+    // Clean up on scene dispose
+    this.scene.onDisposeObservable.add(() => {
+      window.removeEventListener('keydown', this._keyHandler);
     });
   }
 
@@ -941,10 +1142,8 @@ export class GameScene extends Phaser.Scene {
       this._onCorrectWord();
     } else {
       this._flash('Try again!', '#ff4444');
-      this.cameras.main.shake(110, 0.006);
       this.typedText = '';
-      this.typedDisplay.setText('');
-      this._updateCursor();
+      this._typedDisplay.text = '';
     }
   }
 
@@ -956,13 +1155,6 @@ export class GameScene extends Phaser.Scene {
       display += typed[i].toLowerCase() === (target[i] || '').toLowerCase()
         ? typed[i] : `[${typed[i]}]`;
     }
-    this.typedDisplay.setText(display);
-    this._updateCursor();
-  }
-
-  _updateCursor() {
-    const b = this.typedDisplay.getBounds();
-    this.cursor.x = b.right + 2;
-    this.cursor.y = b.centerY;
+    this._typedDisplay.text = display;
   }
 }
