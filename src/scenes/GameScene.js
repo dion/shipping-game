@@ -203,10 +203,7 @@ export class GameScene {
       w.material = mkMat('sideMat', C.wall, scene, { specular: false });
     });
 
-    // ── Ceiling ────────────────────────────────────────────────────────────
-    const ceil = MeshBuilder.CreateBox('ceil', { width: 40, height: 0.2, depth: 20 }, scene);
-    ceil.position.set(0, 5.8, 0);
-    ceil.material = mkMat('ceilMat', new Color3(0.08, 0.08, 0.12), scene);
+    // (No ceiling mesh — camera is above that plane and it would occlude the scene)
 
     // ── Ceiling light fixtures ─────────────────────────────────────────────
     [-5, 0, 5].forEach(lx => {
@@ -737,10 +734,11 @@ export class GameScene {
 
   _makeText(name, text, size, color, style = 'normal') {
     const t = new TextBlock(name, text);
-    t.fontSize  = size;
-    t.color     = color;
-    t.fontStyle = style;
-    t.fontFamily = 'monospace';
+    t.fontSize    = size;
+    t.color       = color;
+    t.fontStyle   = style;
+    t.fontFamily  = 'monospace';
+    t.resizeToFit = true;
     return t;
   }
 
@@ -771,13 +769,9 @@ export class GameScene {
     // Thrown item parabola
     this._updateThrownItem(deltaMs);
 
-    // Box exit animation (complete order)
+    // Box exit animation (complete order — observer in _completeOrder handles transition)
     if (this._boxExitAnim) {
       this._boxMesh.position.x += this._boxExitAnim.speed * (deltaMs / 1000);
-      if (this._boxMesh.position.x > BOX_END_X + 3) {
-        this._boxExitAnim = null;
-        this.time.delayedCall?.(600, () => { this.orderIndex++; this._loadOrder(); });
-      }
     }
 
     // Cursor blink
