@@ -403,7 +403,7 @@ export class GameScene extends Phaser.Scene {
   // ─── UI ──────────────────────────────────────────────────────────────
 
   _buildUI() {
-    const topH = 94;
+    const topH = 112;
 
     // Top panel
     const tg = this.add.graphics();
@@ -415,28 +415,28 @@ export class GameScene extends Phaser.Scene {
     tg.fillRect(0, 0, W, 3);
 
     this.orderText = this.add.text(16, 14, '', {
-      fontSize: '14px', color: '#e8e8ff', fontFamily: 'monospace', fontStyle: 'bold',
+      fontSize: '17px', color: '#e8e8ff', fontFamily: 'monospace', fontStyle: 'bold',
     });
 
-    this.itemListText = this.add.text(W / 2, 46, '', {
-      fontSize: '12px', color: '#aaaacc', fontFamily: 'monospace', align: 'center',
+    this.itemListText = this.add.text(W / 2, 52, '', {
+      fontSize: '15px', color: '#aaaacc', fontFamily: 'monospace', align: 'center',
     }).setOrigin(0.5);
 
-    this.itemsTitle = this.add.text(W / 2, 72, 'TYPE EACH ITEM TO PACK IT', {
-      fontSize: '10px', color: '#555570', fontFamily: 'monospace',
+    this.itemsTitle = this.add.text(W / 2, 88, 'TYPE EACH ITEM TO PACK IT', {
+      fontSize: '13px', color: '#9090b8', fontFamily: 'monospace',
     }).setOrigin(0.5);
 
     this.scoreText = this.add.text(W - 14, 14, 'Score: 0', {
-      fontSize: '12px', color: '#ffdd57', fontFamily: 'monospace', fontStyle: 'bold',
+      fontSize: '15px', color: '#ffdd57', fontFamily: 'monospace', fontStyle: 'bold',
     }).setOrigin(1, 0);
 
     // Lives (hearts, right side of panel)
-    this._livesContainer = this.add.container(W - 16, 58);
+    this._livesContainer = this.add.container(W - 16, 66);
     this._buildLivesIcons();
 
     // Timer bar (full width, below top panel)
-    this.add.rectangle(0, topH + 4, W, 7, 0x111122).setOrigin(0, 0.5);
-    this.timerBar = this.add.rectangle(0, topH + 4, W, 7, 0x00cc44).setOrigin(0, 0.5);
+    this.add.rectangle(0, topH + 4, W, 8, 0x111122).setOrigin(0, 0.5);
+    this.timerBar = this.add.rectangle(0, topH + 4, W, 8, 0x00cc44).setOrigin(0, 0.5);
 
     // Bottom typing panel
     const botY = Math.round(H * 0.78);
@@ -446,43 +446,43 @@ export class GameScene extends Phaser.Scene {
     bg.lineStyle(1.5, C.panelBorder);
     bg.strokeRoundedRect(0, botY, W, H - botY, { tl: 22, tr: 22, bl: 0, br: 0 });
 
-    const bubY = botY + 38;
+    const bubY = botY + 40;
     this.wordBubble = this.add.graphics();
     this._drawWordBubble(bubY, C.accent);
 
     this.wordText = this.add.text(W / 2, bubY, '', {
-      fontSize: '28px', color: '#ffffff', fontFamily: 'monospace', fontStyle: 'bold',
+      fontSize: '34px', color: '#ffffff', fontFamily: 'monospace', fontStyle: 'bold',
     }).setOrigin(0.5);
 
-    this.typedDisplay = this.add.text(W / 2, botY + 82, '', {
-      fontSize: '20px', color: '#ffdd57', fontFamily: 'monospace',
+    this.typedDisplay = this.add.text(W / 2, botY + 92, '', {
+      fontSize: '26px', color: '#ffdd57', fontFamily: 'monospace',
     }).setOrigin(0.5);
 
-    this.cursor = this.add.text(0, botY + 82, '|', {
-      fontSize: '20px', color: '#ffdd57', fontFamily: 'monospace',
+    this.cursor = this.add.text(0, botY + 92, '|', {
+      fontSize: '26px', color: '#ffdd57', fontFamily: 'monospace',
     }).setOrigin(0, 0.5);
     this.tweens.add({ targets: this.cursor, alpha: 0, duration: 520, yoyo: true, repeat: -1 });
 
-    this.add.text(W / 2, botY + 108, 'type word  ·  press Enter', {
-      fontSize: '10px', color: '#3a3a52', fontFamily: 'monospace',
+    this.add.text(W / 2, botY + 124, 'type word  ·  press Enter', {
+      fontSize: '13px', color: '#3a3a52', fontFamily: 'monospace',
     }).setOrigin(0.5);
 
-    this.feedbackText = this.add.text(W / 2, botY - 22, '', {
-      fontSize: '15px', color: '#00ff88', fontFamily: 'monospace', fontStyle: 'bold',
+    this.feedbackText = this.add.text(W / 2, botY - 24, '', {
+      fontSize: '20px', color: '#00ff88', fontFamily: 'monospace', fontStyle: 'bold',
     }).setOrigin(0.5).setAlpha(0);
 
-    // Items progress bar (below top panel, above timer bar)
-    this.add.rectangle(0, 100, W, 4, 0x1a1a28).setOrigin(0, 0.5);
-    this.progressBar = this.add.rectangle(0, 100, 0, 4, C.accent).setOrigin(0, 0.5);
+    // Items progress bar (just below timer bar)
+    this.add.rectangle(0, topH + 14, W, 5, 0x1a1a28).setOrigin(0, 0.5);
+    this.progressBar = this.add.rectangle(0, topH + 14, 0, 5, C.accent).setOrigin(0, 0.5);
 
     // Pause button (top-left corner)
     this._buildPauseButton();
   }
 
   _buildPauseButton() {
-    const size = 36;
+    const size = 40;
     const bx = 10;  // x position
-    const by = 42;  // y position — below order text
+    const by = 46;  // y position — below order text
 
     const btnBg = this.add.graphics();
     btnBg.fillStyle(C.panelBg, 0.9);
@@ -521,7 +521,7 @@ export class GameScene extends Phaser.Scene {
     }).setOrigin(0.5).setVisible(false);
 
     this._resumeBtn = this.add.text(W / 2, H / 2 + 20, '▶  RESUME', {
-      fontSize: '20px', color: '#6c63ff', fontFamily: 'monospace', fontStyle: 'bold',
+      fontSize: '24px', color: '#6c63ff', fontFamily: 'monospace', fontStyle: 'bold',
     }).setOrigin(0.5).setVisible(false).setInteractive({ useHandCursor: true });
 
     this._resumeBtn.on('pointerdown', () => this._togglePause());
@@ -576,9 +576,9 @@ export class GameScene extends Phaser.Scene {
   _drawWordBubble(y, color) {
     this.wordBubble.clear();
     this.wordBubble.fillStyle(color, 0.14);
-    this.wordBubble.fillRoundedRect(W / 2 - 132, y - 28, 264, 56, 12);
+    this.wordBubble.fillRoundedRect(W / 2 - 148, y - 34, 296, 68, 14);
     this.wordBubble.lineStyle(2, color, 0.85);
-    this.wordBubble.strokeRoundedRect(W / 2 - 132, y - 28, 264, 56, 12);
+    this.wordBubble.strokeRoundedRect(W / 2 - 148, y - 34, 296, 68, 14);
   }
 
   // ─── Order logic ─────────────────────────────────────────────────────
@@ -751,7 +751,7 @@ export class GameScene extends Phaser.Scene {
     o.fillRect(0, 0, W, H);
 
     this.add.text(W / 2, H / 2 - 120, 'GAME OVER', {
-      fontSize: '38px', color: '#ff4444', fontFamily: 'monospace', fontStyle: 'bold',
+      fontSize: '44px', color: '#ff4444', fontFamily: 'monospace', fontStyle: 'bold',
     }).setOrigin(0.5);
 
     this.add.text(W / 2, H / 2 - 20, `${this.score}`, {
@@ -759,7 +759,7 @@ export class GameScene extends Phaser.Scene {
     }).setOrigin(0.5);
 
     this.add.text(W / 2, H / 2 + 56, 'POINTS', {
-      fontSize: '18px', color: '#888899', fontFamily: 'monospace',
+      fontSize: '22px', color: '#888899', fontFamily: 'monospace',
     }).setOrigin(0.5);
 
     this._makeRestartButton(H / 2 + 120, 'TRY AGAIN');
@@ -780,7 +780,7 @@ export class GameScene extends Phaser.Scene {
     o.fillRect(0, 0, W, H);
 
     this.add.text(W / 2, H / 2 - 120, 'SHIFT COMPLETE!', {
-      fontSize: '26px', color: '#00ff88', fontFamily: 'monospace', fontStyle: 'bold',
+      fontSize: '32px', color: '#00ff88', fontFamily: 'monospace', fontStyle: 'bold',
     }).setOrigin(0.5);
 
     this.add.text(W / 2, H / 2 - 20, `${this.score}`, {
@@ -788,7 +788,7 @@ export class GameScene extends Phaser.Scene {
     }).setOrigin(0.5);
 
     this.add.text(W / 2, H / 2 + 56, 'POINTS', {
-      fontSize: '18px', color: '#888899', fontFamily: 'monospace',
+      fontSize: '22px', color: '#888899', fontFamily: 'monospace',
     }).setOrigin(0.5);
 
     this._makeRestartButton(H / 2 + 120, 'PLAY AGAIN');
@@ -801,7 +801,7 @@ export class GameScene extends Phaser.Scene {
     g.fillRoundedRect(W / 2 - 110, y - 22, 220, 50, 12);
 
     this.add.text(W / 2, y + 3, label, {
-      fontSize: '17px', color: '#ffffff', fontFamily: 'monospace', fontStyle: 'bold',
+      fontSize: '22px', color: '#ffffff', fontFamily: 'monospace', fontStyle: 'bold',
     }).setOrigin(0.5).setInteractive().on('pointerdown', () => this.scene.restart());
   }
 
